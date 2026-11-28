@@ -61,15 +61,16 @@ echo "$CI_COTCTL_TOKEN" | cotctl login \
   --subdomain acme \
   --profile acme \
   --token - \
-  --yes \
-  --allow-unverified-company
+  --yes
 ```
 
 Three details that decide whether this works in a real job:
 
 - **Pipe the token in; do not pass it as a value.** `--token -` reads standard input, and `--token @<path>` reads a file. A bare `--token <jwt>` puts the secret in the process arguments, where any process on the same host can read it — and a CI provider masks its own log, not the process table.
 - **`--yes` is required.** Without a terminal, the profile-overwrite guard fails instead of waiting for an answer that cannot arrive.
-- **`--allow-unverified-company` is usually required too.** If the token's user cannot read the company record, the company check cannot conclude, and `--yes` deliberately does not answer that one.
+- **`--allow-unverified-company` is rarely needed.** The company check reads `GET /api/companies/:id`, which takes an authenticated token and no permission, so no token is refused it for its permissions. Add the flag only where that request fails or answers no company — the one case where the check cannot conclude, and `--yes` deliberately does not answer it — at the cost of a company label nothing verified. (The 0.12.0 notes said it was usually required; it is not.)
+
+**Without a terminal, a question fails at once** (0.18.0+). Every command that asks — every apply and `deactivate`, `schedules activate` and `deactivate`, `routines test`, `profile delete`, `mcp install` and `remove`, `skills install` and `uninstall --all`, and `login` — asks only when stdin, stdout and stderr are terminals and `CI` is unset, empty, or `0`, `false` or `no`. Anywhere else, a run that reaches a question sends nothing for what it would have asked about, exits `1` (`2` when the same apply already refused a document as invalid input), and names the flag that goes on without one: `-y`, or `--dry-run` for an apply; `--no-mcp` for `skills install` and `skills uninstall --all`; `--token @<path>` or `--token -` for `login`. An answer piped into stdin (`echo y | cotctl …`) is no longer taken for one, and a run whose output is piped or redirected (`| tee`, `> file`, `--json | jq`) counts as having no terminal: pass the flag the error names.
 
 <div className="alert alert--warning">
 

@@ -66,8 +66,18 @@ Most `cotctl` errors are clear and tell you how to fix them. This page collects 
 
 ### `Session expired for profile "<name>"` / `Failed to refresh token`
 
-- **Cause:** the token is more than 7 days old, or it was revoked server-side.
+- **Cause:** the token is more than 7 days old, or it was revoked server-side. Since 0.18.0 the automatic re-login asks for the password only when stdin and stderr are terminals, so a run with stderr redirected stops here at once, exit `1`.
 - **Fix:** run `cotctl login` again for that environment.
+
+### `Network error: <METHOD> <url> got no response (<cause>)`
+
+- **Cause:** the request never got an answer — the cause carries the system code, such as `ECONNREFUSED`, `ECONNRESET` or `ENOTFOUND`. Before 0.18.0 this read `Error: fetch failed`, and a session refresh that got no response asked for a new login. Since 0.18.0 a read, a dry run and the session refresh are sent again, up to twice, with a line on stderr before each retry; a write is never sent again, and its error adds that it may or may not have been applied.
+- **Fix:** check the network or the API URL of the profile. After a failed write, read the entity back — `cotctl <kind> get` — before re-running.
+
+### `This apply needs a confirmation, but there is no terminal to answer it on: …`
+
+- **Cause:** since 0.18.0 a command asks only when stdin, stdout and stderr are terminals and `CI` is unset or false. A run in a CI step, an agent's shell, or with its output piped or redirected (`| tee`, `> file`, `--json | jq`) fails at the question, exit `1`, and an answer piped into stdin (`echo y | …`) is no longer taken for one.
+- **Fix:** pass the flag the message names — `-y` once a person has confirmed the change, or `--dry-run` for an apply; `--no-mcp` for `skills install` and `skills uninstall --all`; `--token @<path>` or `--token -` for `login`. See [CI/CD](./ci-cd.md).
 
 ### `API Error 401`
 
@@ -159,13 +169,23 @@ Most `cotctl` errors are clear and tell you how to fix them. This page collects 
 
 ### `Identifier "<id>" cannot be reused`
 
-- **Cause:** a question of the company already holds `<id>` — or `<id>_label`, the name `cotctl` gives `<id>`'s title question — typically a question some survey stopped declaring, which the server keeps. The remote check refuses it first; under `--skip-remote-validation` the server does. Since 0.14.0 this exits `2` with that hint, instead of `1` and the server's raw `500`.
+- **Cause:** a question of the company already holds `<id>` — or `<id>_label`, the name `cotctl` gives `<id>`'s title question — typically a question some survey stopped declaring, which the server keeps. The remote check refuses it first; under `--skip-remote-validation` the server does. Since 0.14.0 this exits `2` with that hint, instead of `1` and the server's raw `500`. Since 0.18.0, where the backend supports it and the server merges the update, a question listed again after it was removed, or a stored question no survey lists, is relinked instead of refused — see [Relinking a removed question](./resources/surveys.md#relinking-a-removed-question); the refusal remains on older backends and for an update that writes the whole survey, and a question another survey lists is refused by the server (`IDENTIFIER_IN_USE`, exit `2`), naming that survey.
 - **Fix:** declare the question with another identifier, e.g. with the survey code as prefix.
 
 ### `max must be at least 1 row — remove it to keep the 50-row cap`
 
 - **Cause:** a `table` question's `max` is below 1 — also in a survey exported from a table saved with `max: 0`. Refused since 0.14.0.
 - **Fix:** remove the `max`; the table then takes up to 50 rows. See [`table`](./resources/surveys/question-types.md#table--a-grid-of-repeating-rows).
+
+### A `table` text column's `min` or `max` above 1000
+
+- **Cause:** since 0.18.0 `validate` (exit `1`) and every apply, `--dry-run` included (exit `2`), refuse a `textinput` column of a `table` whose `min` or `max` is above 1000, which the server refuses to save — earlier versions sent it and failed with the server's `500`. `--skip-semantic-validation` does not turn it off, and an export of a survey that stores such a column fails the same way.
+- **Fix:** lower the column's `max` to 1000 or less, or remove it, and keep its `min` at 1000 or less; move a longer text to a standalone `textinput` question. See [`table`](./resources/surveys/question-types.md#table--a-grid-of-repeating-rows).
+
+### `Table "<identifier>": This table has 500 or more answers with data, so its saved columns can no longer be reordered.`
+
+- **Cause:** since 0.18.0 an update that moves the saved columns of a stored `table` asks the server how many answers have data in it, and from 500 refuses the survey before anything is sent, exit `2`: after a reorder, the next edit of each such answer stores a full copy of the table in its history, which is never deleted. When the server refuses the reorder itself as it saves (`TABLE_COLUMN_REORDER_LOCKED`), the apply reports it the same way.
+- **Fix:** keep the stored column order; add a new column at the end instead of moving one.
 
 ### `column "<identifier>": min (<min>) exceeds …`
 
@@ -207,6 +227,25 @@ Most `cotctl` errors are clear and tell you how to fix them. This page collects 
 - **Cause:** a property type's schema node declares an `editable` block, which the platform drops. Refused since 0.14.0.
 - **Fix:** remove it; use `isNonEditable: true` for a field users can't edit.
 
+### `<Kind> "<identifier>" is deactivated, and an update does not reactivate it.`
+
+- **Cause:** since 0.18.0 a YAML that names a deactivated state, SLA or state machine without `isActive` is refused by every apply, `--dry-run` included, with exit `2` before any write. Earlier versions tried to create it again, and the server refused the duplicate after the writes before it.
+- **Fix:** declare `isActive: true` to reactivate it and write the YAML's changes, or `isActive: false` to leave it as stored; a deactivated state can also be left out of the YAML. See [SLAs](./resources/slas.md#activating-and-deactivating) and [Immutability & versioning](./resources/workflows/immutability-and-versioning.md#states-are-permanent).
+
+### `VERSION_MISMATCH` — or an update that asks you to re-run the command
+
+- **Cause:** where the backend supports it (0.18.0+), a write carries the version of the entity as `cotctl` read it, and the server saves nothing when the entity changed since — another client edited it, often while the prompt was open.
+- **Fix:** re-run the command: it reads the entity again. Nothing was written.
+
+### `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE`, `SELECTOR_MISMATCH`, `INVALID_BODY`
+
+Server error codes an update can get where the backend returns them (0.18.0+). Nothing is written, and the apply exits `1`; the text output prints the code and the server's message.
+
+- **`PAYLOAD_TOO_LARGE`** — the update passes one of the server's caps — the body's size, its list elements or its number of changes — and the message names the limit and what the body measured. A list that changes is sent whole, so split the change across several applies, each changing less.
+- **`UNSUPPORTED_MEDIA_TYPE`** — the server read the body as another content type than the `application/json` `cotctl` sends, so something between them, such as a proxy, changed it. Re-run without it, or have it pass the `Content-Type` through.
+- **`SELECTOR_MISMATCH`** — the update selected the entity by its id and the stored entity has another natural key. `cotctl` sends no id there, so it is a bug: report it with the whole message.
+- **`INVALID_BODY`** — the server refused the body before looking the entity up, on any kind. A key name the server refuses at any depth, such as `__proto__`, is named with where it sits in the YAML: rename it, then re-run.
+
 ### `<Kind> "<identifier>": could not confirm the write: …`
 
 - **Cause:** the server answered a create or an update with a success code but no document, so `cotctl` cannot tell whether anything was written. On an update, the target may have been deleted, or belong to another company. Before 0.16.0 the message read `the backend accepted the write but answered with no <kind> document, so nothing was written`, which `cotctl` could not know.
@@ -218,7 +257,7 @@ This one is worth understanding because it's easy to avoid and annoying to undo.
 
 - **Symptom:** after applying a survey with `questions: []`, you can no longer re-create questions with the same identifiers.
 - **Cause:** applying an *empty* questions array leaves the old questions behind as orphaned records, and their identifiers (unique per company) now block re-creation.
-- **Fix / prevention:** never apply `questions: []` to "clear" a survey. To deactivate a survey, set `isActive: false` *without* touching the questions section — `cotctl` preserves existing questions automatically when the section is absent. Once it has happened, neither `cotctl` nor the public API can delete a stored question, which keeps its identifier: declare the question with **another identifier**, as the `Identifier "<id>" cannot be reused` hint says. Prevention is the play here.
+- **Fix / prevention:** never apply `questions: []` to "clear" a survey. To deactivate a survey, set `isActive: false` *without* touching the questions section — `cotctl` preserves existing questions automatically when the section is absent. Once it has happened, neither `cotctl` nor the public API can delete a stored question, which keeps its identifier. Where the backend supports it (0.18.0+), listing the question again relinks it, keeping its answers; elsewhere, declare the question with **another identifier**, as the `Identifier "<id>" cannot be reused` hint says. Prevention is the play here.
 
 ## Bots, schedules & routines
 
