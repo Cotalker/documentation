@@ -16,7 +16,7 @@ This page uses surveys as the worked example, because they have the richest expo
 **Not every group has all four verbs.** The shape is a pattern, not a guarantee — a few groups differ:
 
 - **`bot-types` is read-only.** It exposes only `list` and `versions <BotType>` (the live catalog of ParametrizedBot types). There's no `bot-types apply`; you author bots with `cotctl bots`.
-- **`slas` need their state machine.** `slas get`, `slas export` and the by-code paths require `--state-machine <smCode>`, because there's no global by-code lookup for SLAs.
+- **`slas` find an SLA by its code alone** (0.18.0+), since an SLA code is unique in the Company: `slas get <code>` and `slas export <code>` look it up among the workflows' state machines. Before 0.18.0 they required `--state-machine <smCode>`, which still names the state machine.
 - **Some groups add verbs.** `routines` has `test <code>` (run a routine immediately — real side effects); `schedules` has `activate` / `deactivate` / `logs`.
 
 </div>

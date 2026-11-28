@@ -338,13 +338,12 @@ cotctl slas apply -f sla.yaml -c acme --task-group wf_po
 
 **What success looks like:** the SLA applies clean and arms whenever a task enters `po_review`.
 
-**What "immutable" means in practice.** The backend PATCH accepts only `display`, `reset`, `repeat`, `pb`, `start`, `end`, and `data`. Everything else is frozen after creation:
+**What "immutable" means in practice.** An update writes `display`, `reset`, `repeat`, `pb`, `start`, `end`, `data` and — since 0.18.0, where the backend supports it — `description`. The rest is fixed after creation:
 
-- **You cannot turn an SLA off through the API.** There is no `cotctl slas deactivate`; `isActive: false` is silently dropped. To stop an SLA firing, edit `start.states` to point at a state nothing reaches, or have backend-dev remove the document at the database level.
-- **`description` is dropped on UPDATE.** It's persisted on CREATE only — changing it later does nothing (cotctl warns you when you try). Get it right the first time.
-- **`code` and `stateMachine` are identity.** Changing either creates a new SLA rather than editing the existing one.
+- **`code` and `stateMachine` are identity.** An SLA code is unique in the Company, so since 0.18.0 a YAML that names an existing SLA under another state machine is refused, with exit `2`, rather than creating a second one. To move an SLA, create it under the new state machine with another `code` and deactivate the old one.
+- **To turn an SLA off, declare `isActive: false`** (0.18.0+, where the backend supports it). There is no `cotctl slas deactivate`: the YAML's `isActive` is the way, and deactivating an SLA cancels its live Schedules. Once deactivated, its YAML must keep `isActive: false` — or say `isActive: true` to reactivate it — since a deactivated SLA named without `isActive` is refused. See [Activating and deactivating](./resources/slas.md#activating-and-deactivating).
 
-So "changing an SLA" means editing the mutable fields; anything else is delete-and-recreate at the database level.
+So "changing an SLA" means editing the fields an update writes, or its `isActive`; renaming or moving one means creating a new SLA.
 
 ## Recipe 9 — Define a property type and populate it
 

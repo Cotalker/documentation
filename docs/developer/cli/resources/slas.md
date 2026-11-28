@@ -4,7 +4,7 @@ sidebar_label: SLAs
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/commands/slas.ts, src/schemas/sla.schema.ts, src/resources/sla.resource.ts, docs/slas/ @ 82e613d (2026-10-10) -->
+<!-- source: repositories/cotctl/src/commands/slas.ts, src/schemas/sla.schema.ts, src/resources/sla.resource.ts, docs/slas/ @ 181697b5 (2026-11-28) -->
 
 An **SLA** (Service Level Agreement) is a timed escalation rule attached to one state machine inside a [workflow](./workflows.md). It defines a window that **opens** when a task enters certain states, **closes** when the task reaches certain other states, and — if the window **expires** before closing — **fires an automation** (`pb`) to escalate. "Notify the manager if a purchase order sits in review for more than 24 hours" is a textbook SLA.
 
@@ -12,7 +12,7 @@ An **SLA** (Service Level Agreement) is a timed escalation rule attached to one 
 
 ```yaml
 kind: Sla
-code: sla_review_window            # upsert key within its state machine
+code: sla_review_window            # upsert key, unique in the Company
 display: "Review window SLA"
 stateMachine: sm_po_main           # the SM code (or a 24-char ObjectId)
 reset: true                        # restart the timer on state transitions
@@ -62,9 +62,10 @@ pb:                                # runs when the window expires
 | Field | Required | Notes |
 |---|---|---|
 | `kind` | Yes | Always `Sla` |
-| `code` | Yes | Upsert key, scoped to its state machine. Lowercase/underscores. **Immutable** |
+| `code` | Yes | Upsert key, unique in the Company. Lowercase/underscores. **Immutable** |
 | `display` | Yes | Human-readable label |
-| `stateMachine` | Yes | The owning SM's `code` or ObjectId |
+| `stateMachine` | Yes | The owning SM's `code` or ObjectId. **Immutable**: an SLA never moves to another state machine |
+| `isActive` | No | No default. `false` deactivates the SLA, `true` reactivates a deactivated one (0.18.0+) — see [Activating and deactivating](#activating-and-deactivating) |
 | `reset` | No | Defaults to `true` — restart the timer on transitions |
 | `repeat` | No | Defaults to `false` — re-arm after firing |
 | `start` | Yes | The opening condition (needs at least one `types` or `states` entry) |
@@ -72,7 +73,7 @@ pb:                                # runs when the window expires
 | `data` | Yes | The time window (see below) |
 | `pb` | Yes | The automation that fires on expiry — same shape as bots in [workflows](./workflows.md) |
 | `pb.version` | No | The ParametrizedBot engine version. **Read the section below before leaving it out** |
-| `description` | No | Accepted, but **not updatable** — see the immutability note |
+| `description` | No | Written on create, and on update where the backend supports it — see [Updating an SLA](#updating-an-sla) |
 
 ## `pb.version`: pin it, especially on an SLA you did not create
 
@@ -142,25 +143,39 @@ data:
 
 </div>
 
-## Immutability — the thing to understand before you apply
+## Updating an SLA
 
-<div className="alert alert--primary">
+An update writes `display`, `reset`, `repeat`, `start`, `end`, `data` and `pb` — and, since 0.18.0, `description`, where the backend supports it. `code` and `stateMachine` are the SLA's identity: `cotctl` never sends them on an update, so an apply can never rename or move an SLA. `isActive` is not part of the update either: it goes through an activation or a deactivation of its own — see [Activating and deactivating](#activating-and-deactivating).
 
-**An SLA is almost frozen after creation.** On update, the backend accepts changes to exactly seven fields: `display`, `reset`, `repeat`, `start`, `end`, `data`, and `pb`. Everything else is fixed at creation and cannot be changed by re-applying — not `code`, not `stateMachine`, not `description`, not `isActive`.
+Within those fields, an update since 0.14.0 sends only what your YAML changes. The backend replaces `start`, `end`, `data` and `pb` whole, so `cotctl` completes a declared one from the stored one — `start: { states: [x] }` keeps the stored `start.types` — and in `pb` each stage is paired with the stored stage of the same `key`. A declared `pb.stages` is still the complete list: a stage it leaves out is removed. The defaults in the table above (`reset: true`, `repeat: false`, …) apply only on create. To change one `pb` stage without restating the others, use a `partial: true` document (0.14.0+), which may leave out `display`, `start`, `end`, `data` and `pb` — see [Partial documents](../commands/apply.md#partial-documents-partial-true).
 
-</div>
+What changed in 0.18.0:
 
-Within those seven, an update since 0.14.0 sends only what your YAML changes. The backend replaces `start`, `end`, `data` and `pb` whole, so `cotctl` completes a declared one from the stored one — `start: { states: [x] }` keeps the stored `start.types` — and in `pb` each stage is paired with the stored stage of the same `key`. A declared `pb.stages` is still the complete list: a stage it leaves out is removed. The defaults in the table above (`reset: true`, `repeat: false`, …) apply only on create. To change one `pb` stage without restating the others, use a `partial: true` document (0.14.0+), which may leave out `display`, `start`, `end`, `data` and `pb` — see [Partial documents](../commands/apply.md#partial-documents-partial-true).
+- **`description` is written on update**, where the backend supports it. The warning that the change was dropped is gone; on an older backend, which still drops it, the apply says so. To keep the stored `description`, write it in the YAML as stored.
+- **The SLA is found by its `code`, a deactivated one too**, where the backend supports it. An SLA code is unique in the Company, so a YAML that names an SLA under another state machine than its own is refused, with exit `2` before any write — it used to be taken for a new SLA, which the server then refused as a duplicate, with exit `1` after the writes before it. Point `stateMachine` back at the state machine that holds the SLA. To move it, create it under the new state machine with another `code`, and deactivate the old one.
+- **Where the backend supports it, the server reports the changes an update made**, with its warnings and side effects, in the result and in `--json`; `--dry-run` asks the server to validate the update, and otherwise shows `cotctl`'s own preview.
+- **A YAML that reorders `pb.stages` is still written as on older backends**, the only way that writes an order, with a warning saying so — moving a stage, or putting a new one before a stored one, reorders; removing a stage or adding one at the end does not. Such an update carries no server-reported changes, and its `--dry-run` is `cotctl`'s own preview.
 
-What that means in practice:
+## Activating and deactivating
 
-- **`code`, `stateMachine`** — the identity and its home. `cotctl` omits them from the update entirely, so an apply can never try to move or rename an SLA. To change either, you're creating a different SLA.
-- **`description`** — accepted on *create*, but ignored on *update*. If you edit the `description` of an existing SLA and re-apply, `cotctl` warns that the change is dropped and applies the rest. (The warning exists so a later re-export doesn't look like drift.) Keep the YAML `description` accurate for documentation, but know the stored copy is frozen at creation.
-- **`isActive` — there is no way to deactivate an SLA.** Not through `cotctl`, not through the API, not through the admin webclient. `cotctl slas deactivate` was deliberately removed, because sending `isActive: false` would be a silent no-op — an apply that reports success while nothing changes.
+**New in 0.18.0, where the backend supports it.** Before, an SLA could not be deactivated at all — not through `cotctl`, the API or the admin webclient. Now an SLA's YAML declares `isActive`, which has no default, and `cotctl` makes the activation or deactivation call apart from the update. There is still no `cotctl slas deactivate`: the YAML is the way.
+
+| Stored | YAML `isActive` | What the apply does |
+|---|---|---|
+| active | `false` | Writes the update, then deactivates the SLA |
+| active | `true` or omitted | Writes the update |
+| deactivated | `true` | Reactivates it, then writes the update |
+| deactivated | `false` | Sends none of its changes, and says so |
+| deactivated | omitted | Refuses the document with exit `2`: an update does not reactivate anything |
+| none | `false` | Creates it, then deactivates it |
+
+- **Deactivating an SLA cancels its live Schedules.** The server announces how many, and the apply prints it as a warning; a dry run only counts them. Re-applying a deactivated SLA with `isActive: false` finishes a cancellation that was cut short.
+- **It takes two permissions**, `admin-slas-write` and `admin-schedules-write`, since the server cancels the Schedules as the user who deactivates the SLA.
+- **An older backend refuses the document** before anything is sent, with exit `2`, and the message says what the server lacks. On such a backend, leave `isActive` out of your SLAs.
 
 <div className="alert alert--warning">
 
-**To stop an SLA from firing, make its window never open.** Since `start` is one of the seven mutable fields, edit it to point at a state the task can never reach — that's a legal update and effectively disables the SLA. Truly deleting one, or changing `code` / `stateMachine` / `description`, requires deleting and recreating the record at the database level (a backend-dev task). Don't reach for an `isActive` workaround through the API — it cannot succeed.
+**A deactivated SLA named without `isActive` is refused (0.18.0+)** — by every apply, `--dry-run` included, with exit `2` before any write. Before, the apply took it for a new SLA and tried to create it again, which the server refused for its duplicate `code`, with exit `1` after the writes before it. Declare `isActive: true` to reactivate it and write the YAML's changes, or `isActive: false` to leave it as stored. To create a new SLA instead, give it another `code`.
 
 </div>
 
@@ -168,20 +183,22 @@ What that means in practice:
 
 ```bash
 # Read
-cotctl slas list                                   # across all workflows
+cotctl slas list                                   # across the active workflows
 cotctl slas list --state-machine sm_po_main        # one SM
-cotctl slas list --all                             # include inactive
-cotctl slas get sla_review_window --state-machine sm_po_main
-cotctl slas export sla_review_window --state-machine sm_po_main -o sla.yaml
+cotctl slas list --state-machine sm_po_main --all  # include deactivated SLAs
+cotctl slas list --task-group wf_po                # one workflow (0.18.0+)
+cotctl slas get sla_review_window                  # by code alone (0.18.0+)
+cotctl slas export sla_review_window -o sla.yaml
 
 # Write
 cotctl slas apply -f sla.yaml --dry-run
 cotctl slas apply -f sla.yaml -y
+cotctl slas apply -f sla.yaml -y --json            # one JSON object per SLA (0.18.0+)
 ```
 
-`get` and `export` **require** `--state-machine <smCode>` (an SLA code is only unique within its SM). `apply` reads the SM from each document's `stateMachine` field and takes `-f/--file` (required), `--dry-run`, `-y/--yes`, and `--allow-script-bots` (for a `PBScript`, `CCJS` or `ESMCode` stage); it handles multi-document files. When the same SM code exists in more than one workflow, add `--task-group <workflow>` to disambiguate — `cotctl` will tell you when it's needed.
+`get` and `export` find the SLA **by its code alone** (0.18.0+): without `--state-machine` they look it up among the state machines of the workflows, the active workflows first, then the inactive ones. Before 0.18.0 they required `--state-machine <smCode>`, which still names the state machine. `apply` reads the SM from each document's `stateMachine` field and takes `-f/--file` (required), `--dry-run`, `-y/--yes`, `--allow-script-bots` (for a `PBScript`, `CCJS` or `ESMCode` stage) and, new in 0.18.0, `--json`, which prints one JSON object per SLA on stdout, errors included, as `schedules apply --json` does; it handles multi-document files. When the same SM code exists in more than one workflow, add `--task-group <workflow>` to disambiguate — `cotctl` will tell you when it's needed.
 
-A state machine whose workflow is **inactive** is named as such (0.16.0+): `slas list --state-machine`, `get`, `export`, `apply` and `apply --dir` say `StateMachine "<code>" belongs to the inactive Workflow "<nameCode>"` instead of reporting that it does not exist and asking you to apply a workflow that is already applied. The SLAs of an inactive workflow are still neither read nor applied, and the exit codes are unchanged.
+`--task-group <workflow>` also narrows the lookup of `get` and `export` to that workflow. On `slas list` without `--state-machine` it used to be ignored; since 0.18.0 it lists only the SLAs of the workflow it names — none, still with exit `0`, when it names no active workflow. `slas list --all`, `get` and `export` find a deactivated SLA where the server lists them, and the export writes it with `isActive: false`, so its YAML applies again.
 
 <div className="alert alert--warning">
 
@@ -192,6 +209,25 @@ The side effect worth checking: in those versions `apply --dir` stopped after th
 </div>
 
 There's no `cron` in an SLA — it's driven by state transitions and its time window, not a schedule. If you want a cron cadence, that's a [schedule](./schedules.md).
+
+### SLAs of an inactive workflow
+
+Since 0.18.0, `slas get`, `slas export`, `slas list --state-machine` and `slas apply` look for the state machine in the active workflows first, and in the inactive ones when no active workflow holds it. Before, they named the inactive workflow (0.16.0+) and stopped: the reads exited `1` and `apply` exited `2`. Now:
+
+| The inactive workflow | Read | Update, activate, deactivate | Create |
+|---|---|---|---|
+| Only its Group is inactive, as `cotctl workflows deactivate` leaves it | Yes | Yes | Yes |
+| Its TaskGroup is deactivated too, as `workflows apply --rollback` can leave it | Yes, on a backend that lists what is under a deactivated TaskGroup | Yes, where the backend supports it | No: refused with exit `2` before anything is sent |
+
+Finding a deactivated TaskGroup takes a profile whose AccessRole grants `web-admin-read` or `web-admin-write`, named exactly — a wildcard such as `admin-*-read` does not count. For any other profile that TaskGroup answers 404, and its state machines read as not found; the not-found error then adds a line naming the inactive Groups whose TaskGroup did. In an `apply --dir` that also applies the workflow with `isActive: true`, the workflow is written first, so its SLAs are created and updated as in an active one, and `--dry-run` previews them that way.
+
+A pipeline that relied on the refusal to leave an inactive workflow's SLAs untouched must now leave those documents out of what it applies. `slas list` without `--state-machine` still lists the SLAs of the active workflows only.
+
+### When a workflow cannot be read
+
+Since 0.18.0, a 401, or an expired session, while reading a workflow's state machines or SLAs ends `slas list`, `slas get` and `slas export` with exit `1`, and fails each SLA of `slas apply` and `apply --dir` the same way. Before, `slas list` passed over that workflow and exited `0`, and `slas apply` said the state machine was not found, with exit `2`. Run `cotctl login` again and re-run the command.
+
+Any other failure to read a workflow — a refused permission, a rate limit, a server error — no longer reads as a workflow without the state machine: the not-found error of `get`, `export`, `list --state-machine` and `apply` adds a line naming the workflows that could not be read, with their error, and `slas list` without `--state-machine` warns on stderr about each one it had to leave out. It still exits `0`, and `--json` prints what it read.
 
 ## Invoking a routine
 
