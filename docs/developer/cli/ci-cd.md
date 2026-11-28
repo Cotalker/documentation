@@ -139,7 +139,7 @@ Most of the flags that make an apply *pipeline-friendly* used to live only on th
 | `--diff <off\|compact\|verbose>` | `surveys`, `properties`, `workflows apply` and — new in 0.14.0 — the unified `apply`, `-f` or `--dir` | How much per-field diff a `--dry-run` prints (default `compact`) |
 | `--fail-on-destructive` | `surveys apply`, `properties apply`, `workflows apply` **only** | Exits `2` when a `--dry-run` finds a `danger` finding |
 
-`--fail-on-destructive` acts only together with `--dry-run`, and only on a **`danger`** finding: a permission list emptied whole and — since 0.14.0 — the questions a survey update would deactivate. A `warn` finding never changes the exit code, which is why the flag never changes it on `properties apply`: every finding a property can raise is a warning.
+`--fail-on-destructive` acts only together with `--dry-run`, and only on a **`danger`** finding: a permission list emptied whole and — since 0.14.0 — the questions a survey update would deactivate, or, where the server merges the update (0.18.0+), remove from the survey; since 0.18.0 also a question the server's dry run announces it removes that `cotctl` did not predict. A `warn` finding never changes the exit code, which is why the flag never changes it on `properties apply`: every finding a property can raise is a warning.
 
 <div className="alert alert--warning">
 

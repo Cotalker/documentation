@@ -40,23 +40,24 @@ schemaNodes:
 | `code` | Yes | Unique per company. **Immutable after creation** |
 | `display` | Yes | UI display name |
 | `hidden` | No | Defaults to `true` on create; an update that omits it keeps the stored value. See below |
-| `viewPermissions` | Conditional | AccessRole names. **Required when `hidden: false`** |
+| `viewPermissions` | Conditional | Permission codes, as an AccessRole's `permissions` lists them — not AccessRole names. **Required when `hidden: false`** |
 | `schemaNodes` | No | The field definitions |
 
 ### Visible vs. hidden types
 
-Most property types are internal machinery (workflow states, configuration) and should stay `hidden: true`. Set `hidden: false` only for types that users actually browse in the platform UI — catalogs of locations, teams, or employees that show up in form pickers. When you do, you **must** list the roles allowed to browse them:
+Most property types are internal machinery (workflow states, configuration) and should stay `hidden: true`. Set `hidden: false` only for types that users actually browse in the webclient's Database section — catalogs of locations, teams, or employees. When you do, you **must** list the permission codes that let a user see them:
 
 ```yaml
 hidden: false
 viewPermissions:
-  - Admin
-  - "Human Resources"   # spaces are allowed in role names
+  - office-locations:view        # permission code — case-sensitive
 ```
+
+The Database section is the only listing that filters by `viewPermissions`: the pickers in forms do not, so `hidden` does not change what a form offers. See [Property types → Visible vs. hidden types](./property-types.md#visible-vs-hidden-types).
 
 <div className="alert alert--info">
 
-**You can't delete a schema node via YAML.** If the server has fields your YAML doesn't, `cotctl` keeps them — omission is never destructive here. To retire a node, set `isActive: false` on it.
+**You can't delete a schema node via YAML.** If the server has fields your YAML doesn't, `cotctl` keeps them — omission is never destructive here, and `schemaNodes: []` removes nothing (since 0.18.0 the apply warns so). To retire a node, set `isActive: false` and `isHidden: true` on it: the webclient's task table still shows a node that is inactive but not hidden.
 
 </div>
 
