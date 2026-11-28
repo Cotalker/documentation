@@ -1411,6 +1411,8 @@ The question-type reference now says that a `+property` question's `filters` and
 
 ## 0.12.0 — 2026-09-11
 
+_Edited on 2026-11-28: corrected when a CI login needs `--yes` and `--allow-unverified-company`. What 0.12.0 does is unchanged._
+
 A consolidation release. The headline is that **`cotctl` can now authenticate from the environment**, so a pipeline no longer has to hand-write a profile file. Alongside it, two state-machine settings that could only be configured from the webclient became declarable from YAML — and, in the same pass, stopped being silently erased on every apply.
 
 ### ⚠ Breaking changes
@@ -1479,7 +1481,7 @@ Nothing about the apply changed. The two fields below stopped being wiped, and a
 
   **Do not name that CI variable `COTCTL_TOKEN`.** That name is reserved as an environment credential and exporting it changes the behaviour of every later command that omits `-c`.
 
-  A CI run also needs `--yes`, and on most environments `--allow-unverified-company`: if the token's user cannot read the company record the check cannot conclude, and `--yes` deliberately does not answer that one.
+  A CI run that overwrites an existing profile also needs `--yes`. `--allow-unverified-company` is needed only when the company check cannot conclude — when its read-back of the token's company fails or names no subdomain — and `--yes` deliberately does not answer that one.
 
 - **A state machine can now declare the labels its task cards show.** Until now `cardLabels` could only be configured from the webclient. The YAML takes a slot → PropertyType **code** map, so declaring a slot is what activates it:
 
