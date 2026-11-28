@@ -74,9 +74,9 @@ Most `cotctl` errors are clear and tell you how to fix them. This page collects 
 - **Cause:** the request never got an answer — the cause carries the system code, such as `ECONNREFUSED`, `ECONNRESET` or `ENOTFOUND`. Before 0.18.0 this read `Error: fetch failed`, and a session refresh that got no response asked for a new login. Since 0.18.0 a read, a dry run and the session refresh are sent again, up to twice, with a line on stderr before each retry; a write is never sent again, and its error adds that it may or may not have been applied.
 - **Fix:** check the network or the API URL of the profile. After a failed write, read the entity back — `cotctl <kind> get` — before re-running.
 
-### `This apply needs a confirmation, but there is no terminal to answer it on: …`
+### `This apply needs a confirmation, and there is no terminal to answer it on: …` — or `This command needs a confirmation` / `an answer`
 
-- **Cause:** since 0.18.0 a command asks only when stdin, stdout and stderr are terminals and `CI` is unset or false. A run in a CI step, an agent's shell, or with its output piped or redirected (`| tee`, `> file`, `--json | jq`) fails at the question, exit `1`, and an answer piped into stdin (`echo y | …`) is no longer taken for one.
+- **Cause:** since 0.18.0 a command asks only when stdin, stdout and stderr are terminals and `CI` is unset, empty, `0`, `false` or `no`. A run in a CI step, an agent's shell, or with its output piped or redirected (`| tee`, `> file`, `--json | jq`) fails at the question, exit `1` (`2` when the same apply already refused a document as invalid input), and an answer piped into stdin (`echo y | …`) is no longer taken for one. Outside an apply the message starts `This command needs a confirmation`, or `This command needs an answer` for a question that is not a yes or no.
 - **Fix:** pass the flag the message names — `-y` once a person has confirmed the change, or `--dry-run` for an apply; `--no-mcp` for `skills install` and `skills uninstall --all`; `--token @<path>` or `--token -` for `login`. See [CI/CD](./ci-cd.md).
 
 ### `API Error 401`
@@ -234,7 +234,7 @@ Most `cotctl` errors are clear and tell you how to fix them. This page collects 
 
 ### `VERSION_MISMATCH` — or an update that asks you to re-run the command
 
-- **Cause:** where the backend supports it (0.18.0+), a write carries the version of the entity as `cotctl` read it, and the server saves nothing when the entity changed since — another client edited it, often while the prompt was open.
+- **Cause:** where the backend supports it (0.18.0+), once an answer of the run has announced the check, a write carries the version of the entity as `cotctl` read it, and the server saves nothing when the entity changed since — another client edited it, often while the prompt was open. The first update of a run that asked the server nothing before it — under `-y`, or in `slas apply` — carries no version and is not checked.
 - **Fix:** re-run the command: it reads the entity again. Nothing was written.
 
 ### `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE`, `SELECTOR_MISMATCH`, `INVALID_BODY`

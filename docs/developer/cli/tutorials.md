@@ -340,7 +340,7 @@ cotctl slas apply -f sla.yaml -c acme --task-group wf_po
 
 **What "immutable" means in practice.** An update writes `display`, `reset`, `repeat`, `pb`, `start`, `end`, `data` and — since 0.18.0, where the backend supports it — `description`. The rest is fixed after creation:
 
-- **`code` and `stateMachine` are identity.** An SLA code is unique in the Company, so since 0.18.0 a YAML that names an existing SLA under another state machine is refused, with exit `2`, rather than creating a second one. To move an SLA, create it under the new state machine with another `code` and deactivate the old one.
+- **`code` and `stateMachine` are identity.** An SLA code is unique in the Company, so since 0.18.0, where the backend supports it, a YAML that names an existing SLA under another state machine is refused with exit `2` before any write — it used to be taken for a new SLA, which the server refused as a duplicate, with exit `1`. To move an SLA, create it under the new state machine with another `code` and deactivate the old one.
 - **To turn an SLA off, declare `isActive: false`** (0.18.0+, where the backend supports it). There is no `cotctl slas deactivate`: the YAML's `isActive` is the way, and deactivating an SLA cancels its live Schedules. Once deactivated, its YAML must keep `isActive: false` — or say `isActive: true` to reactivate it — since a deactivated SLA named without `isActive` is refused. See [Activating and deactivating](./resources/slas.md#activating-and-deactivating).
 
 So "changing an SLA" means editing the fields an update writes, or its `isActive`; renaming or moving one means creating a new SLA.

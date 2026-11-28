@@ -65,7 +65,7 @@ The versions and the release notes link stay on screen above the options, so you
 
 ### When an automatic update fails
 
-A failed update never stops your command — unless an advisory names it, in which case nothing short of an installed fix lets it run (see [Data-loss advisories](#data-loss-advisories)). If npm fails, `cotctl` prints npm's reason and the command to run, carries on with the current version, and does not retry that version for 12 hours — an install you interrupt with Ctrl-C counts too. The registry gets 30 seconds to answer each request, and a whole install that reaches five minutes is stopped and treated as failed. When another `cotctl` is already installing an update, the command carries on with the current version instead of waiting, and does not suggest the npm command: running it at that moment would collide with that install.
+A failed update never stops your command — unless an advisory names it, in which case it runs only once a fix is installed, or with the advisory named in `COTCTL_ACCEPT_ADVISORY`, which lets it run with a warning (see [Running an affected version anyway](#running-an-affected-version-anyway)). If npm fails, `cotctl` prints npm's reason and the command to run, carries on with the current version, and does not retry that version for 12 hours — an install you interrupt with Ctrl-C counts too. The registry gets 30 seconds to answer each request, and a whole install that reaches five minutes is stopped and treated as failed. When another `cotctl` is already installing an update, the command carries on with the current version instead of waiting, and does not suggest the npm command: running it at that moment would collide with that install.
 
 ## Data-loss advisories
 

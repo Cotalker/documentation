@@ -154,7 +154,8 @@ What changed in 0.18.0:
 - **`description` is written on update**, where the backend supports it. The warning that the change was dropped is gone; on an older backend, which still drops it, the apply says so. To keep the stored `description`, write it in the YAML as stored.
 - **The SLA is found by its `code`, a deactivated one too**, where the backend supports it. An SLA code is unique in the Company, so a YAML that names an SLA under another state machine than its own is refused, with exit `2` before any write — it used to be taken for a new SLA, which the server then refused as a duplicate, with exit `1` after the writes before it. Point `stateMachine` back at the state machine that holds the SLA. To move it, create it under the new state machine with another `code`, and deactivate the old one.
 - **Where the backend supports it, the server reports the changes an update made**, with its warnings and side effects, in the result and in `--json`; `--dry-run` asks the server to validate the update, and otherwise shows `cotctl`'s own preview.
-- **A YAML that reorders `pb.stages` is still written as on older backends**, the only way that writes an order, with a warning saying so — moving a stage, or putting a new one before a stored one, reorders; removing a stage or adding one at the end does not. Such an update carries no server-reported changes, and its `--dry-run` is `cotctl`'s own preview.
+- **Where the backend supports it, a write that finds the SLA changed since `cotctl` read it saves nothing** (`VERSION_MISMATCH`, exit `1`), once an answer of the run has announced the check. The first SLA update of a `slas apply` run is not checked, nor is an update that reorders `pb.stages`.
+- **A YAML that reorders `pb.stages` is still written as on older backends**, the only way that writes an order, with a warning saying so — moving a stage, or putting a new one before a stored one, reorders; removing a stage or adding one at the end does not. Such an update carries no server-reported changes, its `--dry-run` is `cotctl`'s own preview, and the write is not checked against the SLA `cotctl` read.
 
 ## Activating and deactivating
 
@@ -185,7 +186,7 @@ What changed in 0.18.0:
 # Read
 cotctl slas list                                   # across the active workflows
 cotctl slas list --state-machine sm_po_main        # one SM
-cotctl slas list --state-machine sm_po_main --all  # include deactivated SLAs
+cotctl slas list --state-machine sm_po_main --all  # include deactivated SLAs, where the server lists them
 cotctl slas list --task-group wf_po                # one workflow (0.18.0+)
 cotctl slas get sla_review_window                  # by code alone (0.18.0+)
 cotctl slas export sla_review_window -o sla.yaml
@@ -218,6 +219,8 @@ Since 0.18.0, `slas get`, `slas export`, `slas list --state-machine` and `slas a
 |---|---|---|---|
 | Only its Group is inactive, as `cotctl workflows deactivate` leaves it | Yes | Yes | Yes |
 | Its TaskGroup is deactivated too, as `workflows apply --rollback` can leave it | Yes, on a backend that lists what is under a deactivated TaskGroup | Yes, where the backend supports it | No: refused with exit `2` before anything is sent |
+
+Under a deactivated TaskGroup, an update that would take the old route — with `COTCTL_LEGACY_PATCH` set, on a server without the routes that accept a deactivated TaskGroup, or when it changes what only the old route writes, such as a new order of `pb.stages` — is refused the same way, with exit `2` before anything is sent, since the server answers the old route there with a `500`; the reactivation the YAML asks before it is not sent either.
 
 Finding a deactivated TaskGroup takes a profile whose AccessRole grants `web-admin-read` or `web-admin-write`, named exactly — a wildcard such as `admin-*-read` does not count. For any other profile that TaskGroup answers 404, and its state machines read as not found; the not-found error then adds a line naming the inactive Groups whose TaskGroup did. In an `apply --dir` that also applies the workflow with `isActive: true`, the workflow is written first, so its SLAs are created and updated as in an active one, and `--dry-run` previews them that way.
 

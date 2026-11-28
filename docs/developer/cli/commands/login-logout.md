@@ -67,9 +67,9 @@ Profile "acme" already exists. Overwrite? (y/N) n
 Error: Login cancelled — the existing profile "acme" was not overwritten.
 ```
 
-With no terminal attached (a pipe, a CI job), it fails immediately unless `--yes` is given, with `Profile "<name>" already exists and there is no terminal to confirm the overwrite on.` Since 0.18.0 `login` counts as having a terminal only when stdin, stdout and stderr all are and `CI` is unset or false, as every other command does — it used to look at stdin alone. The one case asked after authenticating is a profile that another process saved while `login` ran: by then the browser and password flows have minted their token, so a cancellation names the token it leaves behind — and since 0.18.0 a Ctrl-C or Ctrl-D there cancels as an `n` does, with exit `1`, where it exited `0` with nothing printed.
+With no terminal attached (a pipe, a CI job), it fails immediately unless `--yes` is given, with `Profile "<name>" already exists and there is no terminal to confirm the overwrite on.` Since 0.18.0 `login` counts as having a terminal only when stdin, stdout and stderr all are and `CI` is unset, empty, `0`, `false` or `no`, as every other command does — it used to look at stdin alone. The one case asked after authenticating is a profile that another process saved while `login` ran: by then the browser and password flows have minted their token, so a cancellation names the token it leaves behind — and since 0.18.0 a Ctrl-C or Ctrl-D there cancels as an `n` does, with exit `1`, where it exited `0` with nothing printed.
 
-Since 0.18.0, a login that the company check refuses, or that you cancel, no longer leaves an ApiToken behind, and `--subdomain ""` — or one of blanks only — fails with exit `1` before any request, where a login that could not read the company back saved a profile with a blank label.
+Since 0.18.0, a login that the company check refuses, or that you cancel at the unverified-company question, no longer leaves an ApiToken behind, and `--subdomain ""` — or one of blanks only — fails with exit `1` before any request, where a login that could not read the company back saved a profile with a blank label.
 
 ### Browser flow (the default)
 
