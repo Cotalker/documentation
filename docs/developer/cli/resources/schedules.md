@@ -4,7 +4,7 @@ sidebar_label: Schedules
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/commands/schedules.ts, src/schemas/schedule.schema.ts, src/resources/schedule.resource.ts, src/lib/validate-cron.ts, docs/schedules/ @ a9168d68 (2026-10-23) -->
+<!-- source: repositories/cotctl/src/commands/schedules.ts, src/schemas/schedule.schema.ts, src/resources/schedule.resource.ts, src/lib/validate-cron.ts, docs/schedules/ @ 181697b5 (2026-11-28) -->
 
 A **schedule** runs an automation at a time you choose — once, or on a recurring cron. It pairs a *when* (a one-shot `time`, or a `cron` expression with a timezone) with a *what* (`body`, an embedded automation graph). The `body` is the same ParametrizedBot shape used everywhere else, so a schedule can post a message, run a report, or invoke a standalone [routine](./routines.md) on a cadence.
 
@@ -66,9 +66,10 @@ body:
 | `timeoutMinutes` | No | `1`–`240`. Defaults to `60` |
 | `body` | Yes | The automation graph — same shape as bots in [workflows](./workflows.md) |
 | `owner`, `execPath` | No | Leave at their defaults; `cotctl` warns if you change them |
-| `tags`, `hooks`, `exponentialBackoff`, `runVersion` | No | Metadata, webhooks, retry policy, engine version |
+| `hooks` | No | Calls the scheduler makes on an event of a run: each takes `event` (`on-start`, `on-success`, `on-error` or `on-finish`), `api` (`cotalker` or `url`) and `url` — see [Hooks](#hooks) |
+| `tags`, `exponentialBackoff`, `runVersion` | No | Metadata, retry policy, engine version |
 
-On an update, a key you omit keeps its stored value, and the declared `body` is completed from the stored one: each stage is paired with the stored stage of the same `key`, and a stage that omits `version` keeps the stored one. A stage with no stored match is sent with `isCritical: false` and `version: null` — the bot type's default — when it omits them. **`version: null` now unpins a stage** (before 0.14.0 a schedule kept the stored version either way), so remove a `version: null` that should keep it. The scheduler updates `body.stages` by position, not by key: a new stage, or one you move, keeps the keys it omits from the stored stage it lands on, and `apply` warns which. `owner` and `runVersion` are set on create only — an update never changes them, and `apply` warns when your YAML's value differs. To change one stage without restating the `body`, use a `partial: true` document (0.14.0+), which may leave out `time` and `body` — see [Partial documents](../commands/apply.md#partial-documents-partial-true).
+On an update, a key you omit keeps its stored value, and the declared `body` is completed from the stored one: each stage is paired with the stored stage of the same `key`, and a stage that omits `version` keeps the stored one. A stage with no stored match is sent with `isCritical: false` and `version: null` — the bot type's default — when it omits them. **`version: null` now unpins a stage** (before 0.14.0 a schedule kept the stored version either way), so remove a `version: null` that should keep it. How the scheduler stores the stages depends on the backend — see [Updates where the backend supports it](#updates-where-the-backend-supports-it): an older one updates `body.stages` by position, not by key, so a new stage, or one you move, keeps the keys it omits from the stored stage it lands on, and `apply` warns which. `owner` and `runVersion` are set on create only — an update never changes them, and `apply` warns when your YAML's value differs. To change one stage without restating the `body`, use a `partial: true` document (0.14.0+), which may leave out `time` and `body` — see [Partial documents](../commands/apply.md#partial-documents-partial-true).
 
 ## Cron and timezone
 
@@ -86,6 +87,33 @@ cronTimeZone: America/Santiago
 </div>
 
 An `endDate` only makes sense for a recurring schedule, so setting it without `cron` is an error. A blank/absent `cron` means "one-shot", driven purely by `time`. Cron validation is best-effort — the backend's scheduler has the final word — but it catches the common mistakes before you write.
+
+## Hooks
+
+A hook is a call the scheduler makes when a run starts, succeeds, fails or finishes. Its `api` decides where the call goes, and what `url` must hold:
+
+```yaml
+hooks:
+  - event: on-success
+    api: cotalker                  # the Cotalker API, with the Schedule user's credentials
+    url: /api/tasks/6a000000000000000000abcd/sla/executed
+  - event: on-error
+    api: url                       # any host, called as written
+    url: https://hooks.example.com/schedule-failed
+```
+
+- **`api: cotalker` takes a path**, such as `/api/...`. The scheduler calls it on the Cotalker API with the credentials of the Schedule's user. The path starts with a single `/` and holds no `@`, `\`, whitespace or control character.
+- **`api: url` takes an absolute URL**, such as `https://example.com/hook`, and the scheduler calls it as written, without those credentials.
+
+<div className="alert alert--warning">
+
+**Changed in 0.18.0: an absolute URL with `api: cotalker` is refused.** `schedules apply` and `apply --dir` refuse it with exit `2` before the Schedule is written, `--dry-run` included, where earlier versions applied it and exited `0`: older scheduler releases append the `url` to their own base address, so such a URL was never called as written, and newer ones refuse it on an update. The re-apply of a Schedule exported with such a hook is refused the same way. The message names the path to write when it can read one — from a URL on `cotalker.com` or one of its subdomains — and for a URL on any other host points to `api: url`.
+
+**What to do:** for a URL on `cotalker.com` or a subdomain, write its path — `/api/tasks/<id>/sla/executed` for `https://www.cotalker.com/api/tasks/<id>/sla/executed`. For a URL on any other host, set `api: url` to call it as written. In the other direction, a path with `api: cotalker` — the form the backend itself gives the hooks of an SLA's Schedules — used to be refused with `hooks[].url must be a valid URL` and now applies.
+
+</div>
+
+`cotctl validate` does not read Schedule files, so the check runs in `schedules apply --dry-run` and `apply --dir --dry-run`, before anything is written.
 
 ## Working with schedules
 
@@ -110,7 +138,7 @@ cotctl schedules deactivate sched_daily_digest
 cotctl schedules logs sched_daily_digest --limit 50
 ```
 
-`apply` takes `-f/--file` (required), `--dry-run`, `-y/--yes`, `-q/--quiet`, `--allow-script-bots` (for a `PBScript`, `CCJS` or `ESMCode` stage) and — new in 0.14.0 — `--json`, which prints one JSON object per result with `statusCall` when the apply relaunches or stops a cron. It checks each stage's bot `version` against the live catalog and refuses a bad one with exit `2`, `--dry-run` included, before anything is written (since 0.14.0; it used to fail only when the schedule ran). `list` defaults to active, admin-owned schedules, newest first (0.16.0+); `--limit` defaults to 100. `logs` shows recent executions and takes `--op` to filter by operation (`executed`, `failed`, `started`, …); its `-l, --limit` takes an integer from 1 to 100 (default 50), and since 0.16.0 any other value — `0`, a negative number, a non-number, or more than 100 — exits `2` before any request is sent, with `--limit takes an integer from 1 to 100, got "<value>".` (Before, a negative value lifted the log reader's cap, a value above 100 was cut to 100 without a word, and `0` or a non-number fell back to the backend's 10 rows.) `logs` also exits `2`, instead of `1`, when `COTCTL_COMPANY_ID` doesn't match the company of `COTCTL_TOKEN` on a run without `-c` — see [Authentication](../authentication.md). To download what a run actually did — its context, each stage's result, its error — as JSON files, or to filter runs by bot, workflow, State, SLA or routine, use [`cotctl logs`](../commands/logs.md).
+`apply` takes `-f/--file` (required), `--dry-run`, `-y/--yes`, `-q/--quiet`, `--allow-script-bots` (for a `PBScript`, `CCJS` or `ESMCode` stage) and — new in 0.14.0 — `--json`, which prints one JSON object per result with `statusCall` when the apply relaunches or stops a cron. It checks each stage's bot `version` against the live catalog and refuses a bad one with exit `2`, `--dry-run` included, before anything is written (since 0.14.0; it used to fail only when the schedule ran). `list` defaults to active, admin-owned schedules, newest first (0.16.0+); `-l, --limit` defaults to 100 and, since 0.18.0, takes a positive integer: any other value exits `2` before any request is sent, with `--limit takes a positive integer, got "<value>".` (before, `0`, a negative value or a non-number was replaced by 100 without a word, and `10.5` was cut to 10). `logs` shows recent executions and takes `--op` to filter by operation (`executed`, `failed`, `started`, …); its `-l, --limit` takes an integer from 1 to 100 (default 50), and since 0.16.0 any other value — `0`, a negative number, a non-number, or more than 100 — exits `2` before any request is sent, with `--limit takes an integer from 1 to 100, got "<value>".` (Before, a negative value lifted the log reader's cap, a value above 100 was cut to 100 without a word, and `0` or a non-number fell back to the backend's 10 rows.) `logs` also exits `2`, instead of `1`, when `COTCTL_COMPANY_ID` doesn't match the company of `COTCTL_TOKEN` on a run without `-c` — see [Authentication](../authentication.md). To download what a run actually did — its context, each stage's result, its error — as JSON files, or to filter runs by bot, workflow, State, SLA or routine, use [`cotctl logs`](../commands/logs.md).
 
 `get`, `export`, `activate`, `deactivate` and `logs` find a schedule whose code contains `#` — as the codes the platform gives the schedules of SLAs and State changes do. (Before 0.15.0 the part after the `#` never reached the server, so they answered `Schedule "…" not found` for a schedule that exists.)
 
@@ -139,6 +167,18 @@ Until that changes, read the runs rather than filtering them: `cotctl schedules 
 `-s, --search` keeps the schedules whose code, or the name or description of the bot they run, contains the text, case-insensitively; the backend ignores the search it used to be sent, so before 0.16.0 `-s` returned the unfiltered listing. `--no-cron` lists only the one-shot schedules — before 0.16.0 it was parsed and then dropped. Given together with `--has-cron`, `list` warns and keeps `--has-cron`, which tests for the *presence* of a `cron` field, not its value.
 
 </div>
+
+## Updates where the backend supports it
+
+**New in 0.18.0.** On a backend that supports it, `schedules apply` and `apply --dir` send a Schedule update the way the server writes it, and the server reports what it changed. On an older backend an update behaves as before. What changes where the backend supports it:
+
+- **`body.stages` is stored exactly as sent.** A `data` or `next` that a stage writes replaces the stored one whole, so a key the YAML leaves out of it is removed, and a stage written where another one was stored keeps nothing of it. The same YAML can therefore change a schedule it used to leave as stored. A stage whose `data` would lose an entry its bot type requires, and that the stored stage holds, is refused with exit `2` before anything is written. Before re-applying an older YAML, run it with `--dry-run --json`, whose line carries the `ops` the server would apply, or re-export the schedule and make the change on that YAML, which holds every key the stored stages carry.
+- **`--dry-run` asks the server to validate the update**, and writes nothing; otherwise it shows `cotctl`'s own preview. Without `-y`, `schedules apply` asks each update as a dry run before its prompt, so the prompt lists what the server would do.
+- **`--json` carries the server's answer.** `ops` lists the changes the server reported, and is empty when nothing was saved; on an error the line carries the `code` and `data` of the server's answer. An update the server answers with no operation is reported `unchanged`, and a cron is relaunched only after an update that wrote the schedule.
+- **An update needs `admin-schedules-write`** where the backend enforces it: a profile without it fails with exit `1`, naming the permission, and so does its `--dry-run`, which used to exit `0` (`would-error` under `--json`, where it read `would-update`). Grant the permission to the user of every profile that applies or dry-runs Schedule updates.
+- **A write that finds the schedule changed since `cotctl` read it saves nothing**: the apply exits `1` with `VERSION_MISMATCH`, and a re-run reads the schedule again. Only a write through the API counts as a change, not the state the scheduler moves as it runs the schedule.
+- **A code several schedules share stops the update**, with exit `1`, when several live schedules hold it or the server picks another schedule than the one `cotctl` read — where it used to update the first one stored. `schedules list --type all --all --code-prefix <code>` lists them; leave one schedule with the code.
+- **`partial: true` removes and empties inside a stage**: a key a named stage writes as `null` is removed, and a `data` or `next` written as `{}` is emptied, as on the other kinds. On an older backend such a document is still refused before anything is written, and the message says why.
 
 ## Activation and status
 
