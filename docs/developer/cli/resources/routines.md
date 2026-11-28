@@ -85,7 +85,7 @@ What happens to an input with no stored match, or one that moved, depends on the
 - **`data`** — an opaque payload passed straight through. `cotctl` does **not** rewrite ObjectIds or resolve COTLang expressions (`$INPUT#`, `$VALUE#`, `$OUTPUT#`) inside it — provide them exactly as the runtime expects.
 - **`next`** — a map from branch name to the next stage's `key`. The empty string `""` is a valid terminal branch.
 
-`body.start` names the entry stage. `body.maxIterations` (default `100`) caps how many transitions run — a safety net against loops.
+`body.start` names the entry stage. `body.maxIterations` (default `100`) caps how many transitions run — a safety net against loops. Since 0.18.0 the dry run and the apply refuse, with exit `2` before anything is sent, a `maxIterations` above what the webclient's bot builder saves — `10000`, or the higher value the bot already stores — on every kind with a bot: Workflows, Routines, SLAs, Schedules and Bots. On a Workflow's bots `validate` warns of a value above `10000` (`S11`).
 
 To edit one stage without restating the whole `body`, apply a document with `partial: true` (0.14.0+) that names the routine's `code` and only that stage, by `key` — see [Partial documents](../commands/apply.md#partial-documents-partial-true). A partial routine that declares `dataType` is refused. Since 0.16.0 `cotctl` completes a partial document with the stored stages before sending it, so it takes the same route as any update, with the complete `body.stages`, and the refusals, the script gate and the unreachable-stage warning apply before either route is tried.
 
@@ -173,7 +173,7 @@ cotctl routines test rutina_saludo_simple --context ctx.json
 
 <div className="alert alert--warning">
 
-**`routines test` runs the routine for real.** There is no simulation mode: `test` executes the routine immediately with all its side effects (it posts messages, creates tasks, writes properties, fires webhooks). It always prints a warning banner, and without `-y` it makes you retype the routine's `code` to confirm. `--context <file>` supplies the input JSON; `--dry-run` prints the payload that would be sent without calling the backend. Reserve `-y` for CI and scripts. Inspect the run afterward with `cotctl schedules logs <TEST_...>` — the backend records each test as a schedule — or download its log with [`cotctl logs`](../commands/logs.md) `pull --schedule <TEST_...>`.
+**`routines test` runs the routine for real.** There is no simulation mode: `test` executes the routine immediately with all its side effects (it posts messages, creates tasks, writes properties, fires webhooks). It always prints a warning banner, and without `-y` it makes you retype the routine's `code` to confirm. `--context <file>` supplies the input JSON; `--dry-run` prints the payload that would be sent without calling the backend — since 0.18.0 only the payload goes to stdout, so `| jq` reads it. A Ctrl-C at the confirmation exits `1` (0.18.0+). Reserve `-y` for CI and scripts. Inspect the run afterward with `cotctl schedules logs <TEST_...>` — the backend records each test as a schedule — or download its log with [`cotctl logs`](../commands/logs.md) `pull --schedule <TEST_...>`.
 
 </div>
 
@@ -196,7 +196,13 @@ cotctl routines apply -f rutina_obsoleta.yaml -c acme --dry-run
 cotctl routines apply -f rutina_obsoleta.yaml -c acme -y
 ```
 
-Where the backend supports it, the server reports the changes an update made. A YAML that reorders `body.stages` — moving a stage, or putting a new one before a stored one — is still written there as on older backends, the only way that writes an order, with a warning saying so: the result carries no `ops`, `--dry-run` shows `cotctl`'s own preview, and `dataType` is updated by position, as [described above](#declared-inputs-datatype). On current backends, an update that changes the `body.stages` of a routine whose stored stages repeat a `key`, or lack one — reordering them or not — stops with exit `1`, `--dry-run` included, and writes nothing, naming the stored stage by its position: give that stage a unique `key` in the webclient's Routine editor, then re-run. On older ones the update goes through.
+Where the backend supports it, the server reports the changes an update made. A YAML that reorders `body.stages` — moving a stage, or putting a new one before a stored one — is still written there as on older backends, the only way that writes an order, with a warning saying so: the result carries no `ops`, `--dry-run` shows `cotctl`'s own preview, and `dataType` is updated by position, as [described above](#declared-inputs-datatype). Where the backend supports it, an update that changes the `body.stages` of a routine whose stored stages repeat a `key`, or lack one — reordering them or not — stops with exit `1`, `--dry-run` included, and writes nothing, naming the stored stage by its position: give that stage a unique `key` in the webclient's Routine editor, then re-run. On older ones the update goes through.
+
+Since 0.18.0, where the backend supports it:
+
+- **A routine that changed after its preview is not overwritten.** Once an answer of the run announced the check, each write carries the version of the routine as the preview before the prompt read it, and a write that finds it changed since — while the prompt was open, say — saves nothing: the message asks you to re-run the command, and the run exits `1`. `apply --dir -y` checks each write against the routine it read itself. A write the server says it did not check — mid-deploy, or after a rollback — stands, with a warning `-q` does not silence.
+- **An answer that should list the changes and does not is refused.** An update, or its dry run, answered without an `ops` list may come from a server that stored the body anyway, so nothing else is sent for that routine and the apply exits `1`; 0.16.0 and 0.17.0 warned and went on. Read the stored routine back with `routines get <code>` before re-running.
+- **`--json` carries the server's `warnings` and `effects`** next to `ops`, exactly as the server sent them, and the text dry run names each field an update changes; `apply --dir --dry-run` says what a routine update changes too.
 
 There's no delete endpoint, and no `cotctl routines logs` subcommand: to read what a routine did when it ran — the context it received, what each stage returned, its error — use [`cotctl logs`](../commands/logs.md), for example `cotctl logs pull --routine <code> --since 24h`.
 

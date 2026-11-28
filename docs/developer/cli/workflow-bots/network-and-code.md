@@ -157,6 +157,12 @@ Gotchas:
 - Bundle builds are cached for 7 days, then rebuilt on miss.
 - For the legacy CommonJS-only sandbox, use `CCJS`.
 
+<div className="alert alert--warning">
+
+**A `|` in the `src` of a `CCJS` or `ESMCode` stage can empty it.** On COTLang v2, the default engine, the bot engine reads `src` through COTLang and splits it on `|`, so a `||` in the script empties it and the stage fails with `"src" is required` — for a `CCJS` stage as for an `ESMCode` one. Only COTLang v3 (`version: "v3"` on the bot) leaves `src` as written. Since 0.18.0 `validate` warns of it on a Workflow's bots (`S10`), and the dry run and the apply of Workflows, Routines, SLAs, Schedules and Bots warn of it too; a bot on v3 is not warned of. `cotctl` adds no `version` to a Bot it creates, so a Bot created without one runs on v2 — only an SLA's `pb.version` defaults to `v3` on create.
+
+</div>
+
 ## PBScript
 
 Loads a packaged `COTPBScript` by `code` and runs its `parametrizedBot` body through the controller with your `data` as input. Returns a `{ key → result }` dictionary from each stage of the wrapped script. **Gated by `--allow-script-bots`.**

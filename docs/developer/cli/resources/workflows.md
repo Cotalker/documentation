@@ -101,7 +101,7 @@ taskExportPermissions:
 The webclient offers the export only in the Table view (`grid`), and only to a user holding one of the codes, so an empty list offers it to nobody. **It only hides the export in the webclient: the API does not restrict it.**
 
 - **Leaving it out keeps what the workflow has.** A new workflow gets `[]`, as one created in the webclient does. A workflow stored before the field existed has none, which reads as empty: its export leaves the key out, and writing `taskExportPermissions: []` over it sends nothing.
-- **The dry run checks it with the other lists.** A `--dry-run` refuses a code no AccessRole grants, reports a `danger` finding when the YAML empties the list — which `--fail-on-destructive` turns into exit `2` — and a `warning` when it drops some of its codes. `validate --dir` and the `validate --workflow` checklist read it with the other lists.
+- **The dry run checks it with the other lists.** A `--dry-run` and the apply refuse a code no AccessRole grants (exit `2` since 0.18.0), report a `danger` finding when the YAML empties the list — which `--fail-on-destructive` turns into exit `2` — and a `warning` when it drops some of its codes. `validate --dir` and the `validate --workflow` checklist read it with the other lists.
 - **`workflows export` writes it** when the workflow stores it, and `workflows get` prints it as `Task export permissions`.
 
 <div className="alert alert--warning">
@@ -119,6 +119,8 @@ Since 0.14.0 a key the root doesn't declare is **refused**, by `validate` and ev
 <div className="alert alert--danger">
 
 **Permission fields are literal permission codes — not AccessRole names.** The six permission arrays (`readPermissions`, `writePermissions`, `taskImportPermissions`, `taskExportPermissions`, `taskFollowerPermissions`, `taskEditorPermissions`) hold **permission code strings** like `web-admin-write` or `purchase_orders:view`, and `cotctl` sends them to the server **verbatim** — it does *not* resolve them to AccessRole IDs. This is different from surveys, whose `permissions` field *does* take AccessRole names. Put the permission code itself here, exactly as it appears on the role that grants it. (Older workflows may still carry raw ObjectIds in these fields from a previous `cotctl` version; export surfaces those with a legacy marker so you can replace them.)
+
+**Since 0.18.0, a code no AccessRole grants is refused**, in any of the six lists, as invalid input: exit `2`, in the `--dry-run` and in the apply, `-y` included, before anything is sent for the workflow. The `--dry-run` used to exit `1`, and an apply under `-y` sent the code as written, where it matched no user. A code an AccessRole of the same `apply --dir` grants still counts. When the AccessRole catalog cannot be read, the `--dry-run` stops with exit `1`, and the apply warns and goes on. `validate --remote` fails the same code (`R8`).
 
 </div>
 
@@ -159,7 +161,7 @@ stateMachines:
 
 Since 0.14.0 a generic asset without `asset.property`, or with `property: []`, is refused by `validate` and every apply (exit `1`) — the server refuses to save it, and before, that surfaced mid-apply as a server error. `asset.property` takes **one** code on any asset; a list of two or more is refused too. On a `unique` asset it stays optional, and `property: []` clears it.
 
-Each state corresponds to a [Property](./properties.md). Its `type` is one of `new`, `in-progress`, `closed`. A transition's `canChange` controls how it fires:
+Each state corresponds to a [Property](./properties.md). Its `type` is one of `new`, `in-progress`, `closed`. A state also takes `isActive` (0.18.0+, no default): `false` deactivates it after the update, and `true` reactivates a deactivated one — see [Immutability & versioning](./workflows/immutability-and-versioning.md#states-are-permanent). An `initialState` that names none of its state machine's states is refused before any write since 0.18.0 — it used to be skipped without a word. A transition's `canChange` controls how it fires:
 
 | `canChange` | Meaning |
 |---|---|
@@ -236,7 +238,7 @@ Since 0.14.0 the two root levels are also applied separately: a YAML that declar
 
 | Command | What it does |
 |---|---|
-| `cotctl workflows list` | List workflows (active by default; `--all` includes inactive) |
+| `cotctl workflows list` | List workflows (active by default; `--all` includes inactive). Since 0.18.0 it reads every page of Groups, so a Company whose workflows fell past the first 200 Groups no longer loses them, and `--all` really lists the inactive ones |
 | `cotctl workflows get <nameCode>` | Show one workflow with its state machines and states |
 | `cotctl workflows export <nameCode>` | Export a workflow as YAML |
 | `cotctl workflows apply -f <file>` | Create or update a workflow from YAML |
@@ -256,7 +258,8 @@ cotctl workflows apply -f workflow.yaml -c acme --dry-run --fail-on-destructive
 - `--dry-run` validates and shows what would happen without applying.
 - `--diff <off|compact|verbose>` sets the before/after verbosity (default `compact`). `verbose` also lists what a state machine with nothing to change keeps — `= cardLabels (preserved)`, say — under its `No changes` line.
 - `--fail-on-destructive` exits with code `2` when the dry-run finds a danger-severity change (requires `--dry-run`).
-- `--rollback` deactivates anything created during a partial apply if it fails partway.
+- `--rollback` deactivates anything created during a partial apply if it fails partway. It leaves the workflow's TaskGroup deactivated: re-apply the workflow with `isActive: true` at its root to reactivate it.
+- Since 0.18.0, a state that names a Property that does not exist — or a state machine whose `propertyType`, or its asset's Property, does not resolve — is refused before the prompt and before the first write, with exit `1`, as its dry run does. It used to be refused after the Group and TaskGroup were written: a partial apply, exit `3`.
 - `--yes` skips confirmations; `--json` emits one result object per line.
 
 ## A dependency note

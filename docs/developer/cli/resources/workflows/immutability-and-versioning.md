@@ -24,19 +24,27 @@ The rule of thumb: anything that defines the *shape* of the data a workflow prod
 
 ## States are permanent
 
-A state can't be deleted or deactivated once it exists. If your YAML has fewer states than the server, apply stops with:
+A state can't be deleted once it exists. If your YAML leaves out a state the server holds active, apply stops with:
 
 ```
 Cannot remove states: po_draft. States are permanent in Cotalker.
 ```
 
-No flag bypasses this — you must keep every existing state in your YAML. **Adding** states is always safe; only removal is blocked. Always `export` before editing so you start from the complete set.
+No flag bypasses this — you must keep every existing active state in your YAML. **Adding** states is always safe; only removal is blocked. Always `export` before editing so you start from the complete set.
+
+**A state can be deactivated** (0.18.0+, where the backend supports it): declare `isActive: false` on it, and the apply deactivates it after every state of its state machine and its initial state are written. A deactivated state may then be left out of the YAML. Before 0.18.0 the Workflow schema dropped `isActive` on a state without a word, so a YAML could carry `isActive: false` and apply as if it did not — remove it from every state that should stay active. What 0.18.0 refuses:
+
+- **Deactivating a state still in use** stops the apply before any write, with exit `1`, naming each reference: a transition the YAML keeps, its state machine's `initialState`, an SLA that starts or ends in it, a public survey, or a Task in it. The transitions and `initialState` the same YAML removes do not count.
+- **A state the YAML would create with `isActive: false`** is refused with exit `2`, and so is any change of the flag on an older backend, which cannot write it.
+- **A deactivated state named without `isActive`** is refused by every apply, `--dry-run` included, with exit `2` before any write — earlier versions tried to create it again, which the server refused after the writes before it. Declare `isActive: true` to reactivate it, `isActive: false` to leave it as stored, or leave it out. A transition to a state that is deactivated and stays so is refused the same way.
 
 ## Deactivation guards
 
 - Deactivating a **state machine** (`isActive: false`) is blocked while it has active (non-closed) tasks: `Cannot deactivate — it has active tasks.` Close or reassign them first.
 - Deactivating the **workflow** (`cotctl workflows deactivate <nameCode>`) only flips the workflow's own `isActive`. It does **not** deactivate the state machines inside it.
-- **A deactivated state machine keeps its `code`**, and nothing in the API updates or reactivates it. Since 0.14.0 a YAML that declares a state machine with that code is refused with exit `2` before anything is written, `--dry-run` included — before, the apply wrote the Group and TaskGroup and then failed on the server. Remove it from the YAML, declare it with `isActive: false` to leave it as stored, or give it another code.
+- **A deactivated state machine keeps its `code`.** A YAML that declares it with `isActive: false` leaves it as stored, and nothing is sent for it — a YAML whose only difference is its `propertyType` reads `unchanged` too, with no warning, since the apply does not compare that key. Since 0.18.0, a YAML that declares it with `isActive: true` **reactivates it** before its update, where the backend supports it; an older backend refuses the YAML with exit `2`, and before 0.18.0 every version refused it. Any other YAML that names it is refused with exit `2` before anything is written, `--dry-run` included: `StateMachine "<code>" is deactivated, and an update does not reactivate it.` Remove it from the YAML, declare `isActive: false` or `true`, or give it another code.
+- **A state machine's `isActive: false` deactivates it after its states are written** (0.18.0+), on any backend, rather than in its update, before them.
+- **A workflow whose TaskGroup is deactivated** — the state `--rollback` leaves it in — is refused where the backend supports it, with exit `2` before any write, unless its root declares `isActive: true`, which reactivates the TaskGroup and the Group before the update. Since 0.18.0 `--rollback` also retires a new state that its new state machine still names together with that state machine, where the backend supports it, instead of failing that step. `workflows get`, `workflows export` and `validate --workflow` now read such a workflow and exit `0` — `workflows get` prints `Active: No (its TaskGroup is deactivated)` — and `workflows export` then leaves the root `isActive` out, with a note on stderr: add `isActive: true` to apply it.
 
 ## When you truly need to change a frozen field
 
