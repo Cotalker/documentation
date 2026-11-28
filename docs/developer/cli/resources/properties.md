@@ -80,7 +80,7 @@ schemaInstance:
 | `kind` | Yes | Always `Property` |
 | `code` | Yes | Unique per company. To create a property it must match `^[a-z][_a-z0-9]*$` and have 3 to 50 characters (see below). **Immutable** |
 | `id` | No | The property's `_id`, a 24-character hex ObjectId. With it, the property is looked up by `_id`, in a dry run as in the apply |
-| `display` | Yes | UI display name (mutable) |
+| `display` | Yes on create | UI display name (mutable). Since 0.18.0 an update may leave it out and keeps the stored one |
 | `propertyType` | Yes | The type's **code**. **Immutable after creation** |
 | `schemaInstance` | No | The data, keyed by the type's `schemaNodes[].key` |
 
@@ -129,7 +129,9 @@ A value the property **already stores** stays, with a warning, in every case but
 
 A node that is not active is left out of the write, with a warning: the backend does not store it, so re-applying an export leaves the value stored under it as it is. A node named `propertyType` or `propertyTypes` is read as a node like any other, not as the legacy `type: COTProperty` slice at the root of `schemaInstance`.
 
-Under `apply --dir`, a property an earlier file creates has no `_id` until the apply, so the dry run's diff shows a reference to it as `<id of <code>, created by this batch>`, and the apply sends the `_id` that property gets.
+Under `apply --dir`, a property an earlier file creates has no `_id` until the apply, so the dry run's diff shows a reference to it as `<id of <code>, created by this batch>`, and the apply sends the `_id` that property gets. Since 0.18.0 the same holds for a property an **earlier document of the same file** creates, through `properties apply -f`, `apply -f` and `apply --dir` — it used to be refused with `Unknown COTProperty code(s) in schemaInstance`. A property a later document creates is still refused.
+
+**A reference to a property the same run deactivates is refused** (0.18.0+). A `COTProperty` that names a property an earlier document of the same file, or an earlier file of the directory, sets `isActive: false` — or creates that way — fails that document with `Unknown COTProperty code(s) in schemaInstance` by code, or `COTProperty _id(s) that name no active Property in schemaInstance` by `_id`, exit `1`, in the dry run as in the apply: the write resolves references among active properties only, and the webclient cannot show an inactive one. A JobTitle whose `elements` name such a property fails with `Property code "<code>" not found.`, exit `2`. The dry run used to pass these, and the apply stored a reference to an inactive property. Name an active property, or drop `isActive: false` from the one the run deactivates. `validate --dir` fails the same reference (`X8`), and `--remote` reads the ones it cannot see offline (`R7`).
 
 ### Hierarchies with `subproperty`
 
@@ -161,7 +163,7 @@ Prefer the dedicated command:
 cotctl properties deactivate santiago -c acme
 ```
 
-If a property is still referenced by an active workflow or form, deactivation is **blocked** — resolve the dependency first. Note that deactivating a property *type* does not deactivate its properties; they remain active but orphaned, so deactivate in the right order.
+If a property is still referenced by an active workflow or form, deactivation is **blocked** — resolve the dependency first. Since 0.18.0 the refusal marks a property among those dependencies that is itself inactive, ending its line in `(inactive)`: the server still counts it, since it still names the property being deactivated, and reactivating it would leave it naming an inactive one. Note that deactivating a property *type* does not deactivate its properties; they remain active but orphaned, so deactivate in the right order.
 
 ## See also
 

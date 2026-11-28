@@ -6,7 +6,7 @@ displayed_sidebar: developer
 
 <!-- source: repositories/cotctl/src/commands/roles.ts, src/lib/permission-warnings.ts @ 4f7248a (2026-07-06) -->
 
-An **access role** bundles a set of permissions under a name. Roles are the foundation of access control in Cotalker — every other resource that grants access (workflows, property types, job titles, users) refers to roles by name. That's why `cotctl apply --dir` applies roles *first*: everything else depends on them.
+An **access role** bundles a set of permissions under a name. Roles are the foundation of access control in Cotalker — job titles and users refer to roles by name, and workflows and property types name the permission codes roles grant. That's why `cotctl apply --dir` applies roles *first*: everything else depends on them.
 
 ## The shape of a role
 
