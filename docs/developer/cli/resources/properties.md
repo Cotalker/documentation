@@ -40,23 +40,24 @@ schemaNodes:
 | `code` | Yes | Unique per company. **Immutable after creation** |
 | `display` | Yes | UI display name |
 | `hidden` | No | Defaults to `true` on create; an update that omits it keeps the stored value. See below |
-| `viewPermissions` | Conditional | AccessRole names. **Required when `hidden: false`** |
+| `viewPermissions` | Conditional | Permission codes, as an AccessRole's `permissions` lists them — not AccessRole names. **Required when `hidden: false`** |
 | `schemaNodes` | No | The field definitions |
 
 ### Visible vs. hidden types
 
-Most property types are internal machinery (workflow states, configuration) and should stay `hidden: true`. Set `hidden: false` only for types that users actually browse in the platform UI — catalogs of locations, teams, or employees that show up in form pickers. When you do, you **must** list the roles allowed to browse them:
+Most property types are internal machinery (workflow states, configuration) and should stay `hidden: true`. Set `hidden: false` only for types that users actually browse in the webclient's Database section — catalogs of locations, teams, or employees. When you do, you **must** list the permission codes that let a user see them:
 
 ```yaml
 hidden: false
 viewPermissions:
-  - Admin
-  - "Human Resources"   # spaces are allowed in role names
+  - office-locations:view        # permission code — case-sensitive
 ```
+
+The Database section is the only listing that filters by `viewPermissions`: the pickers in forms do not, so `hidden` does not change what a form offers. See [Property types → Visible vs. hidden types](./property-types.md#visible-vs-hidden-types).
 
 <div className="alert alert--info">
 
-**You can't delete a schema node via YAML.** If the server has fields your YAML doesn't, `cotctl` keeps them — omission is never destructive here. To retire a node, set `isActive: false` on it.
+**You can't delete a schema node via YAML.** If the server has fields your YAML doesn't, `cotctl` keeps them — omission is never destructive here, and `schemaNodes: []` removes nothing (since 0.18.0 the apply warns so). To retire a node, set `isActive: false` and `isHidden: true` on it: the webclient's task table still shows a node that is inactive but not hidden.
 
 </div>
 
@@ -80,7 +81,7 @@ schemaInstance:
 | `kind` | Yes | Always `Property` |
 | `code` | Yes | Unique per company. To create a property it must match `^[a-z][_a-z0-9]*$` and have 3 to 50 characters (see below). **Immutable** |
 | `id` | No | The property's `_id`, a 24-character hex ObjectId. With it, the property is looked up by `_id`, in a dry run as in the apply |
-| `display` | Yes | UI display name (mutable) |
+| `display` | Yes on create | UI display name (mutable). Since 0.18.0 an update may leave it out and keeps the stored one |
 | `propertyType` | Yes | The type's **code**. **Immutable after creation** |
 | `schemaInstance` | No | The data, keyed by the type's `schemaNodes[].key` |
 
@@ -129,7 +130,9 @@ A value the property **already stores** stays, with a warning, in every case but
 
 A node that is not active is left out of the write, with a warning: the backend does not store it, so re-applying an export leaves the value stored under it as it is. A node named `propertyType` or `propertyTypes` is read as a node like any other, not as the legacy `type: COTProperty` slice at the root of `schemaInstance`.
 
-Under `apply --dir`, a property an earlier file creates has no `_id` until the apply, so the dry run's diff shows a reference to it as `<id of <code>, created by this batch>`, and the apply sends the `_id` that property gets.
+Under `apply --dir`, a property an earlier file creates has no `_id` until the apply, so the dry run's diff shows a reference to it as `<id of <code>, created by this batch>`, and the apply sends the `_id` that property gets. Since 0.18.0 the same holds for a property an **earlier document of the same file** creates, through `properties apply -f`, `apply -f` and `apply --dir` — it used to be refused with `Unknown COTProperty code(s) in schemaInstance`. A property a later document creates is still refused.
+
+**A reference to a property the same run deactivates is refused** (0.18.0+). A `COTProperty` that names a property an earlier document of the same file, or an earlier file of the directory, sets `isActive: false` — or creates that way — fails that document with `Unknown COTProperty code(s) in schemaInstance` by code, or `COTProperty _id(s) that name no active Property in schemaInstance` by `_id`, exit `1`, in the dry run as in the apply: the write resolves references among active properties only, and the webclient cannot show an inactive one. A JobTitle whose `elements` name such a property fails with `Property code "<code>" not found.`, exit `2`. The dry run used to pass these, and the apply stored a reference to an inactive property. Name an active property, or drop `isActive: false` from the one the run deactivates. `validate --dir` fails the same reference (`X8`), and `--remote` reads the ones it cannot see offline (`R7`).
 
 ### Hierarchies with `subproperty`
 
@@ -161,7 +164,7 @@ Prefer the dedicated command:
 cotctl properties deactivate santiago -c acme
 ```
 
-If a property is still referenced by an active workflow or form, deactivation is **blocked** — resolve the dependency first. Note that deactivating a property *type* does not deactivate its properties; they remain active but orphaned, so deactivate in the right order.
+If a property is still referenced by an active workflow or form, deactivation is **blocked** — resolve the dependency first. Since 0.18.0 the refusal marks a property among those dependencies that is itself inactive, ending its line in `(inactive)`: the server still counts it, since it still names the property being deactivated, and reactivating it would leave it naming an inactive one. Note that deactivating a property *type* does not deactivate its properties; they remain active but orphaned, so deactivate in the right order.
 
 ## See also
 

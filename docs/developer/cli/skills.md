@@ -162,8 +162,9 @@ cotctl skills uninstall [name] [options]
 | `--all` | Uninstall every Skill from the selected scope |
 | `--local` | Uninstall from the current project |
 | `--global` | Uninstall from the global configuration |
+| `--no-mcp` | **New in 0.18.0.** Keep the RAG/MCP configuration without asking |
 
-When you uninstall with `--all`, `cotctl` also asks whether to remove the RAG/MCP configuration that was set up alongside the Skills.
+When you uninstall with `--all`, `cotctl` also asks whether to remove the RAG/MCP configuration that was set up alongside the Skills; `--no-mcp` keeps it and skips the question, so the command also runs without a terminal. Since 0.18.0 a Ctrl-C at a prompt of `skills install`, `skills uninstall`, `mcp install` or `mcp remove` exits `1`.
 
 From **0.17.0**:
 

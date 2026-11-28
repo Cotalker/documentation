@@ -53,6 +53,10 @@ Leaving `subtype` out is always valid. An export of a survey that stores a value
 
 The 5000 default is a standalone question's. A `textinput` **column** of a `table` defaults to 1000 since 0.17.0 — see [`table`](#table--a-grid-of-repeating-rows).
 
+**Since 0.18.0, `min` and `max` must be lengths the server can check.** `validate` (exit `1`) and every apply, `--dry-run` included (exit `2`), refuse a `textinput` question or text column whose `max` is below 1, whose `min` is negative, or whose `min` or `max` is a fraction such as `10.5`, and a standalone question whose `min` is above its `max` — or above 5000 when `max` is left out. The server stored each of them, and the result refused every answer that held text. `--skip-semantic-validation` turns these checks off, except the one on a negative `min`. Write whole numbers, a `min` of 0 or more no higher than the `max`, and a `max` of 1 or more, or leave them out to take the default. An export of a survey that stores such a value fails `validate` until it is corrected.
+
+**`min: null` and `max: null` are sent as null** (0.18.0+), on any question type and `table` column that takes them, where earlier versions sent the type's default. The webclient's survey builder saves an emptied field that way, and `surveys export` writes a stored `null` back, so re-applying that export is now a no-op. A key left out still takes the default, so a YAML that wrote `null` to get the default should leave the key out instead. On a `listquestion`, `property`, `person` or `api` question a `max: null` now allows any number of selections. A `survey` question's `max: null` is refused instead — see [`survey`](#survey--embed-a-sub-survey).
+
 `long_text` is a legacy value older surveys store. It is still accepted, with a warning, and sent as `short_text` — what the webclient's survey builder does when it loads the question — so the first apply of an unchanged survey that stores it writes `short_text` (`Would UPDATE` in a dry run). Write `short_text`, or no `subtype`, to silence the warning. Since 0.17.0 the warning ends with the release-notes entry that explains it, `(cotctl release-notes 0.15.0-C6)`, and `--skip-semantic-validation` no longer silences it — see [Migration diagnostics](../../commands/validate.md#migration-diagnostics).
 
 ### `textnumber` — numbers
@@ -270,6 +274,8 @@ If the referenced survey doesn't exist, the remote validation that runs before e
 
 </div>
 
+**A `survey` question's `max: null` is refused** (0.18.0+) by the dry run and the apply, with exit `2`, on a create or where the stored `max` is not already null, and `validate` warns. The simplified format used to send `1`; the webclient reads a null as a limit already reached, so it never shows the button that adds a sub-survey. Write a number, or leave `max` out — a create takes `1` and an update keeps the stored value.
+
 ### `table` — a grid of repeating rows
 
 Each column is itself a question, and every row's answers are stored under the column identifiers.
@@ -313,11 +319,15 @@ column "observaciones": min (1500) exceeds the max of 1000 a text column is sent
 
 In the simplified format a column that leaves out `max` is compared with the 1000 it is sent with, and a quoted `min` or `max` counts as the number it spells, as the server reads it; a raw-format column without `max` is sent without one and is not compared. `cotctl` used to send such a column and the server stored it, but its `min` is never usable as written: a webclient or server without the 1000-character cap refuses every non-empty cell, and only one that applies the cap lowers the `min` to the `max`. Fix it by lowering the `min` to the `max` or below — to 1000 when the column declares no `max` — or, for a `min` of 1000 or less, by raising the `max` to it. That includes a column exported as stored: neither the webclient's survey builder nor the server compares the two, so the export of a survey that stores one is refused whole, even when the change being applied does not touch the table. It is a semantic check, so `--skip-semantic-validation` turns it off.
 
-<div className="alert alert--info">
+<div className="alert alert--warning">
 
-**A server may cap a table's text column at 1000 characters.** Where it does, it refuses a column `min` or `max` above 1000, which `cotctl` still accepts: to apply the YAML there, lower it to 1000, or move the longer text to a standalone `textinput` question. A webclient whose survey builder applies the same cap marks such a column invalid and limits its cells to 1000 characters. An answer already stored with a cell over 1000 characters still shows, but editing it in the webclient needs that cell shortened.
+**Since 0.18.0, a text column's `min` or `max` above 1000 is refused**, in both formats, and `--skip-semantic-validation` does not turn it off. The server refuses to save such a column: earlier versions sent it and failed with the server's `500`, which names the column by its position. Now `validate` fails with exit `1`, and `surveys apply`, `apply -f` and `apply --dir`, `--dry-run` included, refuse it with exit `2` before writing anything, naming the column by its identifier. In the simplified format a quoted number counts as that number, as it does on the server: `"5000"` is refused and `"999"` passes. A `textnumber` column's `min` and `max` are a numeric range and keep it, and a standalone `textinput` question keeps its 5000.
+
+**What to do:** lower the column's `max` to 1000 or less, or remove it — the simplified format then sends 1000 — and keep its `min` at 1000 or less; move a longer text to a standalone `textinput` question. An export of a survey that still stores a text column above 1000 writes that value, so it fails `validate` until the column is lowered. A webclient whose survey builder applies the same cap marks such a column invalid and limits its cells to 1000 characters; an answer already stored with a longer cell still shows, but editing it in the webclient needs that cell shortened.
 
 </div>
+
+**Reordering a stored table's saved columns has a cost** (0.18.0+). No answer is lost, but after a reorder the next edit of each answer with data in the table stores a full copy of the table in its history, and that copy is never deleted. So when an update moves the saved columns of a stored table, `surveys apply`, `apply -f` and `apply --dir` ask the server how many answers have data in it: below the server's limit they print a `warn` finding with the count and how much the copies can add up to, and from the limit — 500 answers with data — they refuse the survey before anything is sent, `--dry-run` included, with exit `2`. Adding or removing a column is not a reorder. Against a server without the count, the reorder is applied with a warning that the cost could not be checked. `validate` does not run the count. A reorder also makes the update write the whole survey rather than have the server merge it — see [Surveys → Applying safely](../surveys.md#applying-safely).
 
 <div className="alert alert--warning">
 

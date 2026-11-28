@@ -90,7 +90,7 @@ On update, `extra` is **merged** — keys you provide win, keys already on the s
 
 <div className="alert alert--secondary">
 
-**`extra` often holds PII** (national IDs, etc.), and it appears as-is in exports. Review this field before committing an exported user YAML to version control.
+**`extra` often holds PII** (national IDs, etc.), and it appears as-is in exports. Review this field before committing an exported user YAML to version control. Since 0.18.0 `users export -o` writes its file readable by its owner only (`0600`) on Linux and macOS, and narrows a file it replaces to `0600` too; a file another user owns is refused before anything is written to it. A pipeline in which another user or a group reads the file runs `chmod` on it after the export, or reads the export from stdout.
 
 </div>
 
@@ -106,6 +106,12 @@ On update, `extra` is **merged** — keys you provide win, keys already on the s
 | No `password` on an **update** | The existing password is left untouched — it's never cleared |
 
 **Reactivation is guarded.** An inactive user reappearing with `isActive: true` is **not** brought back automatically — `apply` stops with exit `2` and tells you to re-run with `--allow-reactivate`. Since 0.14.0 a YAML that **omits** `isActive` is applied and leaves the user inactive (before, the omission read as `true` and was refused). Two situations can't be overridden at all: an `isReadOnly` user is never modified, and a `role: super` user can't be deactivated (both exit `1`).
+
+**`users export` without an email leaves out the system users** (0.18.0+) — bots and the users of ApiTokens, every user whose `system` is set — and says how many on stderr, since a User YAML cannot describe them. `cotctl users export <email>` still exports one, system or not. An `extra` a user stores as an empty list, as some bots do, is left out of its YAML, and a re-apply keeps the stored one: those two shapes kept a full export from re-applying.
+
+**`name.displayName`** (0.18.0+): `users apply` no longer writes it when it creates a user, as the webclient never writes it for a person, and its Users admin, task views and user pickers show a stored one over `names` and `lastName` — a message's sender still shows `names` and `lastName`. An update that changes `names` or `lastName` of a user that holds one sends it empty, and says so on stderr; an update that renames nothing leaves it alone, so a user re-applied from a fresh export reads `No changes`.
+
+**Where the backend supports it**, the server reports the changes an update made, `--dry-run` asks it to validate the update, and, once an answer of the run has announced the check, a write that finds the user changed since `cotctl` read it saves nothing; the first update of a run whose prompt asked the server nothing, such as `users apply` or a run under `-y`, is not checked. The hierarchy write then pairs `companies[]` by `companyId`, so the user's other companies stay as they are; it never adds or removes a company membership. Removing a user's AccessRoles reports how many Tasks and TaskGroups it may unsubscribe the user from. `users apply` takes `--json` (0.18.0+); a password the YAML writes shows as `[REDACTED]` in its `ops`.
 
 An update that omits `accessRoles` keeps the user's roles; a declared list is the complete list, and when it leaves out roles the user has, `apply` warns — naming them — that removing a role takes the user out of the task groups it grants. `users export` leaves out an access role that is not active, with a warning, so re-applying that export removes it from the user.
 

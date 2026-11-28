@@ -159,7 +159,7 @@ A part the log does not have — an `error` in a successful run, a configured st
 A `stage:<key>` that is **not a stage of the log** at all — no stage by that key in its configuration, and no result carrying it — is almost always a mistyped key, and the two commands treat it differently (since 0.16.0):
 
 - **`logs get` stops with exit `1`** before writing that log, and names the stages the log has, read from its `routine` part with one more request, so the key can be fixed from the message alone. Like any `logs get` that stops, it prints no manifest under `--json`; the files written before that log stay.
-- **`logs pull` writes the log as before**, with `config: null` and no results under that key, and warns on stderr once per log that lacks it: the runs a pull matches need not share their stages. Its exit code does not change. `--parts routine` shows a log's stages.
+- **`logs pull` writes the log as before**, with `config: null` and no results under that key, and warns on stderr once per log that lacks it: the runs a pull matches need not share their stages. Its exit code does not change. `--parts routine` shows a log's stages. Since 0.18.0 the `--json` manifest of `logs pull` gains `unknownStages`, by log id, listing each key that is not one of that log's stages, so a script can tell it from a stage of the log that never ran, which `emptyParts` lists too.
 
 Two kinds of log cannot tell a stage from a typo, so they are written as they are, with no error and no warning: one whose stored output is not valid JSON, and one that stored no response of its run — what a run that timed out, or whose worker threw, leaves. On those, a mistyped key goes unnoticed.
 

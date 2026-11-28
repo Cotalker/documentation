@@ -61,11 +61,13 @@ Each hook accepts three fields:
       button:
         label: "Search"
         type: flat          # flat | stroked | default
-        theme: primary      # basic | primary | accent | warn | ...
-        debounceTime: 2000  # milliseconds, minimum 1000
+        theme: primary      # basic | basic-light | primary | accent | warn | white
+        debounceTime: 2000  # milliseconds, minimum 1000 in the simplified format
 ```
 
-Every key of `button` is optional, as the server stores them, and in the raw format the button may also be `null`. Since 0.16.0 a raw button saved without some of them — as older surveys hold one — exports and re-applies as stored; before, the raw format required all four keys and `surveys export --format raw` wrote a file its own `validate` refused.
+Every key of `button` is optional, as the server stores them, and in the raw format the button may also be `null`. Since 0.16.0 a raw button saved without some of them — as older surveys hold one — exports and re-applies as stored; before, the raw format required all four keys and `surveys export --format raw` wrote a file its own `validate` refused. Since 0.18.0 the raw format refuses a `type` or `theme` outside the values above, as the simplified format already did — the server refused them anyway, on the button of any stage — and the webclient's `basic` and `basic-light` themes no longer draw a warning; `white` still does.
+
+A `button` written on any stage other than `onPlay` is warned about in both formats since 0.18.0 — `"button" is ignored: the webclient shows a button only on exec.onPlay, not on exec.<stage>.` — on a question or a table column; the simplified format sends none, and the raw format still sends it, except on `exec.filter`.
 
 ## Contexts: what a script can read
 

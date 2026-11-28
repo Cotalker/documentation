@@ -4,7 +4,7 @@ sidebar_label: validate
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/commands/validate.ts, src/lib/migration-diagnostics.ts, src/lib/survey-only-flags.ts, src/lib/survey-validator.ts, src/lib/yaml-discovery.ts, docs/commands/validate.md @ acc260a9 (2026-11-14) -->
+<!-- source: repositories/cotctl/src/commands/validate.ts, src/lib/migration-diagnostics.ts, src/lib/survey-only-flags.ts, src/lib/survey-validator.ts, src/lib/yaml-discovery.ts, docs/commands/validate.md @ 181697b5 (2026-11-28) -->
 
 `cotctl validate` checks your YAML *before* you deploy it. Getting into the habit of validating first is one of the highest-value things you can do as a partner: it catches mistakes on your machine, in seconds, instead of as a half-applied change in a customer's environment.
 
@@ -55,7 +55,7 @@ Under the hood, up to three layers of checking run — but only the first applie
 | Structure (Zod) | Types, required fields, enums | **All kinds** | Always on |
 | Migration | **New in 0.17.0.** A form written under a name `cotctl` has replaced — `hint`, `api`, `translations.hint`, `personFilter.allow: no_filter`, `subtype: long_text` — warns (`M1`); a form a later version no longer accepts fails the document (`M2`). See [Migration diagnostics](#migration-diagnostics) | **Survey only** | Always on |
 | Semantic | Per-type rules (a `property` question's `filters`, each filter's `tree.filter` and `creation.permissions` must be lists, a jobTitle `jobs` must be a list or `"*"`, a `survey` question needs a non-empty `surveyCode`, a table text column's `min` not above its `max`), `function run()` in exec hooks, the JavaScript of a simplified `exec.onChange`, `exec.presave` and `exec.filter`, buttons in the wrong stage | **Survey only** | `--skip-semantic-validation` |
-| Remote | Identifier uniqueness across the company, and that the referenced PropertyTypes, JobTitles, Properties and `survey`-question surveys exist (with a warning for an inactive embedded survey); on a **Workflow**, the `data` entries each bot stage's type requires — warnings only — and, since 0.16.0, that the Surveys it names exist | **Survey**, and a Workflow's Surveys and bot stages | Needs `--remote` + `-c <profile>` |
+| Remote | Identifier uniqueness across the company, and that the referenced PropertyTypes, JobTitles, Properties and `survey`-question surveys exist (with a warning for an inactive embedded survey); on a **Workflow**, the `data` entries each bot stage's type requires — warnings only — and, since 0.16.0, that the Surveys it names exist; since 0.18.0, that each of its permission codes is granted by an AccessRole (`R8`), and for a `partial: true` Workflow, that the Workflow it edits is stored (`R6`); and a `COTProperty` naming a Property an earlier document of the file deactivates (`R7`) | **Survey**, a Workflow's Surveys, permission codes and bot stages, and a Property's references | Needs `--remote` + `-c <profile>` |
 
 <a id="survey-only-flag"></a>
 **`--skip-semantic-validation` is Survey-only**, as in `apply` (0.17.0+). A file holding a document of another kind `apply` knows — a Routine included, which `validate` does not check — is refused once the file loads, before any document is checked, with exit `1` and nothing on stdout, `--json` included:
@@ -106,7 +106,7 @@ File mode counts only the server: a Survey declared by another document of the s
 
 **Question identifiers are looked up as written** (fixed in 0.16.0). Under `--skip-semantic-validation` an identifier can reach the remote uniqueness check with a `/`, `?`, `#` or `%` in it, and the lookup used to send it unescaped, judging another identifier. The verdict now follows the whole identifier, and can turn either way: rename one that another Survey of the company already uses. Without the flag, the semantic check refuses such an identifier first.
 
-A `partial: true` PropertyType or Workflow is checked on its own fields only, with what the schema otherwise requires left optional: `validate` reads nothing stored, so the merged document is validated by `apply`. Any other `partial` value, or the key on another kind, fails. See [Partial documents](./apply.md#partial-documents-partial-true).
+A `partial: true` PropertyType, Workflow or — since 0.18.0 — Survey is checked on its own fields only, with what the schema otherwise requires left optional: `validate` reads nothing stored, so the merged document is validated by `apply`; a Survey fragment skips the semantic and remote checks too. With `--remote`, a Workflow fragment is looked up since 0.18.0 (`R6`, `R3`), and fails where the dry run would. Any other `partial` value, or the key on another kind, fails. See [Partial documents](./apply.md#partial-documents-partial-true).
 
 ### Migration diagnostics
 
@@ -205,18 +205,23 @@ It runs two families of checks. **Schema checks**, per file:
 | M1 | **New in 0.17.0.** A Survey form written under a name `cotctl` still accepts but has replaced, on a Question or a `+table` column, as in [file mode](#migration-diagnostics) (WARN). It runs ahead of S3 and S4, on the file as written |
 | M2 | **New in 0.17.0.** A Survey form a later version no longer accepts, with the same pointer (FAIL). No form is removed yet |
 | S7 | **New in 0.16.0.** A PropertyType schema node `key` the backend refuses when it creates the node — shorter than 3 or longer than 50 characters, or outside `^[a-z][a-z0-9_]*$` — and a `key` longer than 62 minus the length of the type's `code`, which the backend refuses on every write of the type (WARN). The apply refuses them before sending anything; see [apply](./apply.md#properties-and-propertytypes) |
+| S8 | **New in 0.18.0.** A PropertyType `arrayMin` or `arrayMax` the backend refuses when it creates the node — on a node without `isArray: true`, or an `arrayMax` of 1 or less — and an `arrayMin` above its `arrayMax` (WARN). `validate` cannot tell a new node from a stored one; the apply refuses such a bound on a node it creates and on a stored node whose bound the update changes. A bound that is not a whole number, or is negative, fails `S3` |
+| S9 | **New in 0.18.0.** A PropertyType, Property or JobTitle without `display` (WARN). The backend requires it to create one, and an update that leaves it out keeps the stored one; `validate` cannot tell the two apart, and the apply refuses only a create without it. It used to fail `S3` |
+| S10 | **New in 0.18.0.** A Workflow bot's `CCJS` or `ESMCode` stage whose `data.src` contains `\|`, on a bot that runs on COTLang v2 (WARN) — see [Network & code](../workflow-bots/network-and-code.md#esmcode) |
+| S11 | **New in 0.18.0.** A Workflow bot whose `maxIterations` is above 10000, the most the webclient's bot builder saves (WARN). The apply refuses it unless the bot already stores that value |
 
 And **cross-reference checks**, across files — this is what catches a property pointing at a property type that doesn't exist:
 
 | ID | Severity | Check |
 |---|---|---|
-| X1 | warn | Permission strings (`name:action`) are defined as AccessRoles |
-| X2 | fail | `Property.propertyType` references an existing PropertyType |
-| X3 | fail | Workflow state machine PropertyType references resolve — `propertyType`, `asset.propertyType`, and since 0.12.0 each `cardLabels` slot and every entry of `allowedExtensions` |
-| X4 | fail | Workflow `states[].property` references an existing Property |
-| X5 | fail | The state machine `initialState` references an existing Property |
-| X6 | warn | Workflow permissions are defined as AccessRoles |
+| X1 | warn | Each permission code with a `:` that an AccessRole grants has an AccessRole of its own in the directory, one that grants it alone, as `workflows scaffold` writes them. Since 0.18.0 it finds that AccessRole by what it grants, not by its name |
+| X2 | warn | `Property.propertyType` references a PropertyType the directory declares (FAIL before 0.18.0) |
+| X3 | warn | Workflow state machine PropertyType references are declared in the directory — `propertyType`, `asset.propertyType`, and since 0.12.0 each `cardLabels` slot and every entry of `allowedExtensions` (FAIL before 0.18.0) |
+| X4 | warn | Workflow `states[].property` references a Property the directory declares (FAIL before 0.18.0) |
+| X5 | warn | The state machine `initialState` references a Property the directory declares (FAIL before 0.18.0) |
+| X6 | warn | Each Workflow permission code is granted by an AccessRole of the directory. Since 0.18.0 it compares the codes the AccessRoles grant, not their names; an AccessRole on the server may still grant it, which `--remote` checks (`R8`) |
 | X7 | warn | **New in 0.14.0.** Each Survey a Workflow names — a StartForm's `requiredSurvey.surveyCode`, a transition's `requiredSurvey`, a state's `surveyTriggers[].survey` — is among the directory's Surveys. A WARN, not a FAIL, because it may already exist on the server; the apply's `--dry-run` looks it up there and refuses the workflow before its first write when it's missing, and so does `--remote` (R3) |
+| X8 | fail | **New in 0.18.0.** A reference to a Property that an earlier file or document of the directory sets `isActive: false` — a `COTProperty` in a later Property, or a JobTitle's `elements` — which `apply --dir` and its dry run refuse. It matches by `code`, under a node a PropertyType of the directory declares; `--remote` reads the rest (`R7`) |
 
 <div className="alert alert--warning">
 
@@ -233,6 +238,10 @@ Related, in the same release: `validate --dir` now resolves `file://` references
 
 <div className="alert alert--warning">
 
+**Changed in 0.18.0 — a reference the server holds is a WARN, and a reference to a deactivated Property fails.** A PropertyType or a Property the directory names and no file of it declares (X2 to X5) is a WARN where it was a FAIL: `apply --dir` looks each one up on the server, and applied the document while `validate --dir` exited `1`. Add `--remote -c <profile>` to still fail one the company lacks (R4, R5). In the other direction, a new **X8** fails a reference to a Property that an earlier file or document of the directory sets `isActive: false` — a `COTProperty` in a later Property, or a JobTitle's `elements` — as `apply --dir` and its dry run refuse it. A script that read X2 to X5 under `summary.fail` finds them under `summary.warn`.
+
+Under `--json`, a few files that passed can now be a WARN: a Survey that writes a key `filters[]`, a `personFilter` or `options[]` does not take, a simplified `button` on a stage other than `onPlay`, or a raw `button` on `exec.filter`; an `exec` stage `cotctl` does not know, such as `onplay`; a Survey whose `exec` draws one of the 0.18.0 warnings (`S4`); and a Workflow whose bots draw **S10** — a `|` in a `CCJS` or `ESMCode` stage's `src`, see [Network & code](../workflow-bots/network-and-code.md#esmcode) — or **S11**, a `maxIterations` above `10000`. No exit code changes for them.
+
 **Changed in 0.17.0 — a file that passed can now be a WARN.** A Survey that writes a legacy form gets an `M1` issue per form, so `summary` counts the file under `warn` where it counted a `pass`. The exit code does not change. Under `--json`, the `subtype: long_text` warning and the advice to drop `hint` or `api` when `help` or `source` is also set come as `M1` issues with a `note`, where they were `S4` issues.
 
 </div>
@@ -247,7 +256,7 @@ Add `--json` if you want to consume the result in a script. Each issue of `fileR
 
 ### Adding the remote checks: `--dir --remote`
 
-Since **0.15.0**, `--dir` takes `--remote` (with `-c <profile>`), which used to exit `1`. After the offline checks, it runs the same remote checks `validate -f --remote` runs on every Survey and Workflow that passed them; a `partial: true` Workflow fragment is not checked remotely.
+Since **0.15.0**, `--dir` takes `--remote` (with `-c <profile>`), which used to exit `1`. After the offline checks, it runs the same remote checks `validate -f --remote` runs on every Survey and Workflow that passed them. Since 0.18.0 a `partial: true` Workflow fragment is checked too — its stored Workflow (`R6`) and the Surveys it names (`R3`) — while a `partial: true` Survey is still not looked up.
 
 ```bash
 cotctl validate --dir ordenes-compra/ --remote -c acme
@@ -258,6 +267,11 @@ cotctl validate --dir ordenes-compra/ --remote -c acme
 | R1 | fail / warn / pass | A Survey's remote checks, as in file mode |
 | R2 | warn / pass | A Workflow's bot stages against the `data` the live bot catalog requires |
 | R3 | fail / pass | **New in 0.16.0.** Each Survey a Workflow names (the ones X7 lists) is on the server or declared by a Survey of the directory, matched whatever its case. A Survey the directory declares counts wherever its file sorts, since `apply --dir` creates every Survey before any Workflow |
+| R4 | fail / pass | **New in 0.18.0.** Each PropertyType a Property or a Workflow names that the directory does not declare is on the server, active or not |
+| R5 | fail / pass | **New in 0.18.0.** Each Property a Workflow's States or `initialState` name that the directory does not declare is on the server |
+| R6 | fail / pass | **New in 0.18.0.** The stored Workflow a `partial: true` Workflow edits exists, under its `nameCode` or the `id` it pins — one entry per fragment |
+| R7 | fail / pass | **New in 0.18.0.** A `COTProperty` that names a Property an earlier file or document sets `isActive: false`, where X8 cannot read it offline — under a node of a PropertyType only the server holds, or written as an `_id` |
+| R8 | fail / pass | **New in 0.18.0.** Each code of a Workflow's six permission lists is granted by an AccessRole of the company, inactive ones included, or of the directory. It fails in the dry run's words, which refuses the same code with exit `2`; the profile must be able to read the AccessRoles' permission catalog |
 
 Its results are reported in a `Remote` section and count in the verdict: a remote FAIL exits `1`. An API error on one Survey is reported as that Survey's FAIL, and the documents after it are still checked; an API error while looking up a Workflow's Surveys is that Workflow's R3 FAIL. An expired session or a missing profile stops the run before anything is looked up — when the folder holds a Survey, or a Workflow that names a Survey the directory does not declare; otherwise the bot-stage check is reported as not run. When no document was checked remotely, the `Remote` section says why. Under `--json` the results arrive in a `remoteResults` key, present only with `--remote`, and count in `summary`.
 
@@ -280,6 +294,13 @@ The checklist is organized in three sections, and you can run just one with `--s
 - **Nomenclature** (`nomenclature`) — naming conventions for codes, forms, properties, and permissions.
 - **Permissions** (`permissions`) — that a Manager role exists with all flow permissions, wired into the linked forms. The flow permissions are the codes of the Workflow's permission lists, `taskExportPermissions` included since 0.17.0.
 - **Configuration** (`configuration`) — technical rules, like control fields being read-only and an error state existing.
+
+Two checks are new in 0.18.0, and `--json` lists them under their sections, so the totals in `summary` count two more:
+
+- **P4** (permissions) — when a `JPProperty` or `PBUpdateProperty` stage of the Workflow's own bots writes Properties, the bot User the bots run as must hold `admin-properties-write`, or a permission that grants it, through its AccessRoles or its JobTitle's; otherwise those stages get a 403 when they run. A WARN names the stages, the bot User's email, and the `cotctl users export` and `cotctl users apply` that grant the permission. A TaskGroup with no bot User yet is checked against the Company's `bot-default` AccessRole. It reads with GETs only, and does not see a `PBCreateProperty` stage, a script or `NWRequest` stage that writes through the API, an SLA's bots or a routine's stages. Only `validate --workflow` runs it.
+- **T5** (configuration) — a list `file` field of the asset's PropertyType, or of one in a state machine's `allowedExtensions`, that stores `validators.arrayMax: null` is a WARN naming the field: the webclient's Task detail reads it as a limit already reached and hides the upload button. Set a maximum with `property-types apply`.
+
+Since 0.18.0 the naming checks N5 and N6 skip the `unique-<task id>` Properties the platform creates for each Task, and say how many they skipped, and `validate --workflow` reads a workflow whose TaskGroup is deactivated — the state `--rollback` leaves it in — where it stopped with exit `1`.
 
 ```bash
 # only the naming checks

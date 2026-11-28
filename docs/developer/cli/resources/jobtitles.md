@@ -28,7 +28,7 @@ elements:
 |---|---|---|
 | `kind` | Yes | Always `JobTitle` |
 | `code` | Yes | Unique per company, 3–50 chars. Must start with a lowercase letter, then lowercase letters, digits and underscores (`^[a-z][_a-z0-9]*$`). **Immutable after creation** |
-| `display` | Yes | Human-readable label (mutable) |
+| `display` | Yes on create | Human-readable label (mutable). Since 0.18.0 an update may leave it out and keeps the stored one |
 | `id` | No | The 24-character record ID. Optional — normally omitted, since `code` is the upsert key |
 | `isActive` | No | Defaults to `true` on create; an update that omits it keeps the stored value |
 | `accessRoles` | No | AccessRole **names** (case-sensitive), max 50 |

@@ -37,12 +37,12 @@ schemaNodes:
 |---|---|---|
 | `kind` | Yes | Always `PropertyType` |
 | `code` | Yes | Unique per company. **Immutable after creation** |
-| `display` | Yes | UI display name |
+| `display` | Yes on create | UI display name. Since 0.18.0 an update may leave it out and keeps the stored one; `validate` warns (`S9`), since it cannot tell a create from an update |
 | `hidden` | No | Defaults to `true` on create. See visibility below |
-| `viewPermissions` | Conditional | AccessRole **names**. **Required (non-empty) when `hidden: false`** |
+| `viewPermissions` | Conditional | **Permission codes**, as an AccessRole's `permissions` lists them — not AccessRole names. **Required (non-empty) when `hidden: false`** |
 | `schemaNodes` | No | The field definitions (keys must be unique) |
 | `isActive` | No | Defaults to `true` on create; an update that omits it keeps the stored value |
-| `displayTranslations`, `propertyImportPermissions`, `hierarchyLevel` | No | Localised label, import roles, hierarchy depth |
+| `displayTranslations`, `propertyImportPermissions`, `hierarchyLevel` | No | Localised label; the permission codes required to import properties of this type in bulk (with none, nobody can); hierarchy depth |
 
 ## Schema nodes: the fields
 
@@ -114,7 +114,7 @@ There are exactly eight types:
 
 <div className="alert alert--primary">
 
-**A node's `basicType`, `subType`, and `isArray` are frozen once the node exists.** Everything else on a node (display, validators, `isActive`, weight, …) is editable, but you cannot change what a field *is* after data may already conform to it. If your YAML changes one of the three frozen attributes on an existing key, `cotctl` refuses the whole document with an immutability error — before touching the backend. To reshape a field, retire the old node and add a new one under a different key.
+**A node's `basicType`, `subType`, and `isArray` are frozen once the node exists.** Everything else on a node (display, validators, `isActive`, weight, …) is editable, but you cannot change what a field *is* after data may already conform to it. A node's `min`, `max`, `arrayMin` and `arrayMax` can be changed but not removed: a YAML that leaves one out keeps the stored value, and `null` fails validation. If your YAML changes one of the three frozen attributes on an existing key, `cotctl` refuses the whole document with an immutability error — before touching the backend. To reshape a field, retire the old node and add a new one under a different key.
 
 </div>
 
@@ -145,22 +145,24 @@ Before 0.12.0 both cases produced the second message, so a partial YAML that nev
 
 ## Visible vs. hidden types
 
-Most property types are internal machinery and stay `hidden: true`. Set `hidden: false` only for catalogs users actually browse in the UI (locations, teams). When you do, you **must** list the roles allowed to see it:
+Most property types are internal machinery and stay `hidden: true`. Set `hidden: false` only for catalogs users actually browse in the webclient's Database section (locations, teams). When you do, you **must** list the permission codes that let a user see it:
 
 ```yaml
 hidden: false
 viewPermissions:
-  - Admin
-  - "Human Resources"   # role names can contain spaces — quote them
+  - office-locations:view        # permission code — case-sensitive
+  - office-locations:view-all    # one code the user holds is enough
 ```
 
-`viewPermissions` are AccessRole **names**, case-sensitive. This is enforced before any API call — `hidden: false` with an empty `viewPermissions` fails validation.
+`viewPermissions` are **permission codes**, as an AccessRole's `permissions` lists them — case-sensitive, and not AccessRole names (earlier versions of this page said names). The Database section lists the type to a user when one of its `viewPermissions` is a code that one of the user's active AccessRoles — their own or their JobTitle's — grants. It is the only listing that filters by them: the PropertyType admin screen and the pickers in forms do not. `hidden: false` with an empty `viewPermissions` fails validation before any API call.
+
+**The server stores no visibility flag: `viewPermissions` is what hides a type.** `hidden: false` is sent as a field the server drops — an update the server reports on warns that `hidden` is not a field it stores — and the webclient's PropertyType form reads a type with no `viewPermissions` as hidden.
 
 How `hidden: true` treats `viewPermissions` differs between create and update:
 
 - **On create**, `hidden: true` wins: the type is created with no view permissions, whatever list the YAML writes.
 - **On update** (since 0.14.0), a written `viewPermissions` travels as written, even next to `hidden: true`, and a YAML that omits both the list and `hidden: true` keeps the stored permissions — before 0.14.0 such an update wiped them. Only `hidden: true` **without** a `viewPermissions` list sends an empty one, and `apply` warns, naming the permissions it removes. Write `viewPermissions: []` to remove them on purpose.
-- **`hidden: true` does not hide a visible type.** `cotctl` never sends the visibility flag for `hidden: true`, so an update that writes it clears the view permissions (as above) but leaves a visible type visible — hide it from the webclient.
+- **So an update that writes `hidden: true` without a `viewPermissions` list hides a visible type**: the empty list it sends is what the webclient reads as hidden. (Earlier versions of this page said it left the type visible.)
 
 ## Working with property types
 
@@ -181,7 +183,15 @@ cotctl property-types apply -f location.yaml -y
 cotctl property-types deactivate location
 ```
 
-`apply` takes `-f/--file` (required), `--dry-run`, and `-y/--yes`, and handles multi-document files. There's no delete — `deactivate` (setting `isActive: false`) is the removal path.
+`apply` takes `-f/--file` (required), `--dry-run`, `-y/--yes` and, since 0.18.0, `--json`, and handles multi-document files. There's no delete — `deactivate` (setting `isActive: false`) is the removal path.
+
+What changed in 0.18.0:
+
+- **Where the backend supports it, the server reports the changes an update made**, `--dry-run` asks it to validate the update, and, once an answer of the run has announced the check, a write that finds the type changed since `cotctl` read it saves nothing; the first update of a run whose prompt asked the server nothing, such as a run under `-y`, is not checked. Saving `schemaNodes` reports how many TaskGroups' schema it overwrites, as a warning. Stored nodes that repeat a `key`, or lack one, stop the update there, naming the node.
+- **A pinned `id` the backend does not hold** is refused naming it — `PropertyType with id '<id>' was not found (the backend answered 404). Remove the id field to resolve by code, or fix the id.` — with exit `1`, and the other PropertyTypes of the file are still applied, where the run used to stop there.
+- **List bounds are checked before anything is sent.** On a node the apply creates, and on a stored node whose bound the update changes, `apply` and its `--dry-run` refuse an `arrayMin` or `arrayMax` on a node without `isArray: true`, or an `arrayMax` of 1 or less — the bounds the backend refuses when it creates a node, and on an update where it enforces the rule; an older backend would store a changed bound as written. Both exit `1` before anything is sent, whatever the backend. `validate` and every apply refuse a bound that is not a whole number, or is negative, on any node; an `arrayMin` above its `arrayMax` only warns. `validate` warns about the others (`S8`), since it cannot tell a new node from a stored one.
+- **`schemaNodes: []` over stored nodes warns** that it removes nothing: an update keeps every stored node the YAML leaves out. Retire a node by declaring it with `isActive: false` and `isHidden: true` — the webclient's task table still shows a node that is inactive but not hidden.
+- **`export` warns about an `arrayMax` stored as `null` on a list of files.** The webclient reads that `null` as a limit already reached and hides the list's upload button, in a Task and in a collection element; the webclient's PropertyType admin and a Workflow's data model are what store it. Write a whole number greater than 1 as the node's `arrayMax` to bring the button back. `validate --workflow` warns of the same field (`T5`).
 
 Since 0.15.0, `export` leaves out a node's `min`, `max`, `arrayMin` and `arrayMax` when they are stored as `null` — and `validators` when nothing is left — so the exported file passes `validate`; `get` no longer prints `min: null`, `max: null` or `default: null`. Applying property types is unchanged.
 
@@ -193,11 +203,11 @@ Since 0.15.0, `export` leaves out a node's `min`, `max`, `arrayMin` and `arrayMa
 
 ## Apply order
 
-Property types are applied **second, after roles** (because `viewPermissions` references role names) and **before properties, workflows, and job titles** that reference them. `cotctl apply --dir` enforces the order.
+Property types are applied **second, after roles** and **before properties, workflows, and job titles** that reference them. `cotctl apply --dir` enforces the order.
 
 ## See also
 
 - [Properties & types](./properties.md) — the type-vs-instance model and the property (instance) side
-- [Roles](./roles.md) — the `viewPermissions` a visible type references
+- [Roles](./roles.md) — the AccessRoles that grant the permission codes a visible type's `viewPermissions` name
 - [Job titles](./jobtitles.md) — reference property types via `allowedExtensions`
 - [apply](../commands/apply.md) — property types are applied before properties

@@ -66,7 +66,7 @@ Use with: cotctl surveys list -c acme
 | `--paste-token` | Register a pre-generated ApiToken instead of authenticating, typed at a prompt |
 | `--token <jwt \| @file \| ->` | The same, supplied as an argument instead of at a prompt — this is the one that works with no terminal attached |
 | `--machine-id <id>` | Pin the machine identifier stamped into the token's code, so you can tell tokens apart per machine |
-| `--yes` | Overwrite an existing profile without asking. Without it, the question comes before the browser opens or the password is asked for |
+| `--yes` / `-y` | Overwrite an existing profile without asking. Without it, the question comes before the browser opens or the password is asked for |
 | `--allow-unverified-company` | Continue when the environment cannot confirm which company the token belongs to |
 
 The [login & logout reference](./commands/login-logout.md) covers `--token`, `--paste-token` and `--machine-id` in full.

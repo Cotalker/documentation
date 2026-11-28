@@ -98,17 +98,27 @@ Surveys have their own entity-scoped command group. Every command takes a profil
 
 | Command | What it does |
 |---|---|
-| `cotctl surveys list` | List surveys (active by default; `--all` includes inactive; `--code <code>` looks up an exact code, paginating as needed and including inactive surveys; `-s, --search <text>` matches the **name**, not the code) |
-| `cotctl surveys get <code>` | Show one survey; `--populate` includes the full question list (and switches the default output to YAML) |
+| `cotctl surveys list` | List surveys (active by default; `--all` includes inactive; `--code <code>` looks up an exact code, paginating as needed and including inactive surveys; `-s, --search <text>` matches the **name**, not the code — on a backend whose search takes any character, the start of the name, ignoring case and accents, or the start of a tag; `--tags <tag>` keeps the surveys that carry a tag — see [Tags](#tags)) |
+| `cotctl surveys get <code>` | Show one survey; `--populate` includes the full question list (and switches the default output to YAML); `--json` (0.18.0+) prints the same JSON as `-o json` |
 | `cotctl surveys export <code>` | Export a survey as YAML (`--format simplified` or `raw`) |
 | `cotctl surveys apply -f <file>` | Create or update a survey from a YAML file |
 | `cotctl surveys deactivate <code>` | Soft-delete a survey (it's never hard-deleted) |
 
 ### Applying safely
 
-`apply` matches questions by `identifier` rather than position, so you can add, edit, remove, and reorder questions freely — IDs are preserved. Removing a question deactivates it rather than hard-deleting it. An interactive apply asks first; `-y` skips the question and `apply --dir` never asks it, and a dry run flags it as `⚠ DANGER`. If you apply a survey YAML without its `questions` section, the existing questions are left untouched.
+`apply` matches questions by `identifier` rather than position, so you can add, edit, remove, and reorder questions freely — IDs are preserved. A question you remove is never hard-deleted: how it leaves the survey depends on how the update reaches the server (see below) — an update the server merges removes it from the survey and leaves it active, and an update that writes the whole survey deactivates it. An interactive apply asks first; `-y` skips the question and `apply --dir` never asks it, and a dry run flags it as `⚠ DANGER` (`survey.questions-deactivated`), whose message says which of the two happens. If you apply a survey YAML without its `questions` section, the existing questions are left untouched.
 
-At the survey level, a key you omit keeps its stored value, and `nameTranslations`, `editable`, `hidden` and `post` are completed from the stored ones. **A question you declare is the exception: it is written whole.** It keeps its ID, but a field it omits takes its default (`required: false`, …), not its stored value — so declare every field a question should keep. The one field kept is `display`, which the simplified format has no key for: a question or `table` column that keeps its identifier and its type keeps its stored `display` — a placeholder, a `datetime`'s input labels — instead of its type's default. A `text` question's `label`, a `listquestion`'s option labels, and the `label` of a `gps`, `image`, `file` or `signature` question still replace the parts of `display` they stand for; a new question, a changed type, or a `dateMode` that adds or drops the time input gets the default. The dry run lists each `display` the update changes and counts as `preserved` each stored one it keeps. (Since 0.15.0 — before, every update sent the default. To put a `display` back to its default, edit it in the raw format or in the webclient.) A survey is sent whole or not at all: since 0.14.0 a YAML that changes nothing sends nothing and reads `unchanged`. (The first re-apply of an unmodified export of a survey built in the web app is the one exception: it is sent, and rewrites the survey in `cotctl`'s shape. Since 0.16.0 its dry run names what that update changes, one entry per question and field.)
+**How an update reaches the server (0.18.0+).** Where the backend supports it, the server **merges** a survey update over the stored survey: `cotctl` sends what differs, and the server keeps what a whole-survey write loses — `createdAt`, the stored `representation`, a root key `cotctl` does not model, and a question's `saveOnChange` or stored `label`. Otherwise the update **writes the whole survey**, as before. A create, an update under `--legacy-replace`, and an update that reorders a `table`'s columns, adds one between two, or holds a column without an identifier always write the whole survey. Where the server merges the update, `--dry-run` asks it to validate the update, `--json` carries the `ops` it reported (empty when nothing was saved) with its `warnings` and `effects`, and, once an answer of the run has announced the check, a survey changed by another client since `cotctl` read it — a question edited in the webclient while the prompt was open, say — saves nothing: the apply exits `1` and asks you to re-run it. The first update of a run under `-y` is not checked. An error the server answers is not retried as a whole-survey write.
+
+**What an update keeps (0.18.0+).** At the survey level, a key you omit keeps its stored value, and `nameTranslations`, `editable`, `hidden` and `post` are completed from the stored ones; an update no longer writes a default — `isActive`, `onlySubSurvey`, `responders`, `permissionsV2`, … — that neither the YAML nor the stored survey holds. A question you declare keeps its ID, and since 0.18.0 the fields it leaves out are kept too, in either format, on either route:
+
+- **In the raw (`chat`) format**, a question or `table` column that keeps its identifier keeps the stored `required`, `isReadOnly`, `exec`, `translations` and `help` it leaves out — and, while it keeps its type, `hideEmpty`, `skipCodeValidation`, `saveOnChange`, `symbolizes`, `textAlign` and `subtype`. So re-applying a raw export no longer erases a stored `hideEmpty: false` or `help: ''`. To clear one, write its empty value — `required: false`, `hideEmpty: false`, `help: ''`.
+- **In the default (simplified) format**, a question or column that keeps its identifier and type gets no default for a field it leaves out where the stored one holds no value. A new question, or one whose type changes, still gets every default.
+- **What is still lost:** an update that writes the whole survey does not store `saveOnChange`, and warns when it erases a stored `saveOnChange: true`; a re-apply in either format erases a `table` column's `group`, which neither export writes.
+
+Before 0.18.0 a declared question was written whole: a field it omitted took its default (`required: false`, …), not its stored value, and re-applying a simplified export erased the `hideEmpty`, `skipCodeValidation`, `symbolizes` and `textAlign` a survey stores — the loss behind the data-loss advisory `COTCTL-2026-002`, which stops `apply` and `surveys apply` on 0.16.0 and 0.17.0 (see [Data-loss advisories](../commands/update.md#data-loss-advisories)). A value a re-apply already erased is not restored: write it again in a raw-format YAML and re-apply it.
+
+The one field kept before 0.18.0 too is `display`, which the simplified format has no key for: a question or `table` column that keeps its identifier and its type keeps its stored `display` — a placeholder, a `datetime`'s input labels — instead of its type's default. A `text` question's `label`, a `listquestion`'s option labels, and the `label` of a `gps`, `image`, `file` or `signature` question still replace the parts of `display` they stand for; a new question, a changed type, or a `dateMode` that adds or drops the time input gets the default. The dry run lists each `display` the update changes and counts as `preserved` each stored one it keeps. (Since 0.15.0 — before, every update sent the default. To put a `display` back to its default, edit it in the raw format or in the webclient.) Since 0.14.0 a YAML that changes nothing sends nothing and reads `unchanged`. (The first re-apply of an unmodified export of a survey built in the web app is the one exception: it is sent, and rewrites the survey in `cotctl`'s shape. Since 0.16.0 its dry run names what that update changes, one entry per question and field.)
 
 Two flags make `apply` safe to run in anger:
 
@@ -121,9 +131,46 @@ cotctl surveys apply -f survey.yaml -c acme --dry-run --fail-on-destructive
 ```
 
 - `--dry-run` validates and prints exactly what would be sent, without applying.
-- `--diff <off|compact|verbose>` sets how much of the before/after the dry-run prints (default `compact`). Since 0.16.0 the diff of a survey update names each question and field it changes (`questions[identifier="…"].isReadOnly`), and each question it adds or removes (`questions[identifier="…"]`); the compact diff counts a change several questions share on one line (`+ questions[].isReadOnly ×7`, `+ questions[] ×3`), and `verbose` lists every entry. A chat bubble added or removed whole is one entry per item, its title included; the same questions in another order are one `changed` entry on the `chat` list. A note under the diff counts the stored keys at their default value that the update leaves out and that read back the same. In `--json` the entries are in `diff[]`, the notes are not, and a stored value the update removes — such as `required: false` — or a removed question is a `kind: "deleted"` entry: to stop a pipeline only on a real loss, check the entry's `field`, or rely on `destructiveChanges` and `--fail-on-destructive`.
+- `--diff <off|compact|verbose>` sets how much of the before/after the dry-run prints (default `compact`). Since 0.16.0 the diff of a survey update names each question and field it changes (`questions[identifier="…"].isReadOnly`), and each question it adds or removes (`questions[identifier="…"]`); the compact diff counts a change several questions share on one line (`+ questions[].isReadOnly ×7`, `+ questions[] ×3`), and `verbose` lists every entry. A chat bubble added or removed whole is one entry per item, its title included; the same questions in another order are one `changed` entry on the `chat` list. Since 0.18.0, a title the update adds or removes is an entry on its question's `label` (`questions[identifier="q"].label`), carrying its text, rather than an entry of its own; a chat bubble added or removed whole also gets one entry per key of its own (`chat[2].order`, `chat[_id="…"].isActive`); and reordering the questions inside a bubble is one `changed` entry on its `contentArray`, where it read as questions deleted and added. Where the server merges the update, the dry run lists what that update sends, not what a whole-survey write would change. A note under the diff counts the stored keys at their default value that the update leaves out and that read back the same. In `--json` the entries are in `diff[]`, the notes are not, and a stored value the update removes — such as `required: false` — or a removed question is a `kind: "deleted"` entry: to stop a pipeline only on a real loss, check the entry's `field`, or rely on `destructiveChanges` and `--fail-on-destructive`.
 - `--fail-on-destructive` exits with code `2` when the dry-run finds any danger-severity change — an emptied `permissions` list or, since 0.14.0, questions the update would deactivate — useful in a pipeline. (Requires `--dry-run`.) Two dry-run findings are only warnings and never exit `2`: a chat bubble the apply deactivates because the YAML cannot write it (one whose questions were all deactivated, or a bubble the export leaves out — a text bubble in the simplified format, or a bubble of a type the survey update does not accept back, such as `text/system`, which since 0.16.0 `--format raw` skips too, with a warning), and a title whose own condition the apply drops.
 - `--yes` skips the confirmation prompts; `--json` emits one result object per line for scripting (the prompt and `Apply cancelled.` go to stderr).
+
+### Relinking a removed question
+
+Where the backend supports it and the server merges the update (0.18.0+), a question listed again after it was removed is **relinked**, keeping its `_id` and the answers that point at it, and a stored question no survey lists is adopted the same way — where `cotctl` used to refuse its identifier with exit `2`. Editing a question another survey also lists warns that the edit reaches that survey too; a question another survey lists is refused by the server, naming that survey, with exit `2`. When the update writes the whole survey, `cotctl` still refuses the first two before sending anything. Give the question another identifier where relinking it is not what you meant.
+
+### Partial surveys
+
+**New in 0.18.0.** A survey document with `partial: true` at its top level edits **only the questions it names**, matched with the stored ones by `identifier`: the stored questions it leaves out stay as they are, in their places, a named question may leave out `type` and `label`, and the document may leave out `name`.
+
+```yaml
+kind: Survey
+code: inspection_form
+partial: true
+questions:
+  - identifier: observaciones
+    required: true
+```
+
+The merged survey is validated whole before anything is sent, on any backend. The marker never creates a survey, reads the simplified format only, and is refused together with `--legacy-replace`. `cotctl validate` checks the document alone; only `apply`, its `--dry-run` included, reads the stored survey it merges with. 0.14.0 to 0.17.0 refused the key on a survey with exit `2`, and **0.13.0 dropped it and applied the fragment as the whole survey**, deactivating every question it left out: check `cotctl --version` before applying a partial survey.
+
+### Tags
+
+**New in 0.18.0, on a backend that stores survey tags.** A survey YAML takes `tags`, the free labels the server stores on a survey — up to 20 distinct tags of 2 to 50 characters each:
+
+```yaml
+kind: Survey
+code: inspection_form
+name: Inspection
+tags: [ventas_2024, control_de_calidad]
+```
+
+- **The server stores every tag in snake_case ASCII** — lowercase, without accents, words joined by `_` — and `cotctl` applies the same rule: `Ventas 2024` is stored as `ventas_2024`, `Colección` as `coleccion`. `validate`, the dry run and the apply accept a tag in another form and warn, naming the form that will be stored. A list the server would refuse fails before anything is sent — a tag with fewer than 2 letters or digits once normalized, too long, more than 20 distinct tags, or `trigger` and `start_form`, which the server computes from the workflows that use the survey.
+- **An update that omits `tags` keeps the stored ones, and `tags: []` clears them.** `surveys export` writes `tags` when the survey stores some.
+- **`cotctl surveys list --tags <tag>`** lists the surveys that carry a tag, sent in its stored form, so `--tags "Ventas 2024"` finds `ventas_2024`. Repeat the flag for several tags: a survey with any of them is listed. `--tags` beside `--code` is refused.
+- **An older backend drops the field without an error**: the apply reports the update and stores no tags, and its dry run keeps showing `+ tags`.
+
+`surveys list -s` sends its text as written since 0.18.0 — it used to drop accents and most punctuation, so `-s "Revisión"` found nothing — and a text longer than 100 characters exits `1` before any request. It needs a backend whose search takes any character: an older one answers a text with a character such as `(` or `/` with an error.
 
 ### A practical tip
 

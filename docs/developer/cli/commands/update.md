@@ -65,7 +65,7 @@ The versions and the release notes link stay on screen above the options, so you
 
 ### When an automatic update fails
 
-A failed update never stops your command — unless an advisory names it, in which case nothing short of an installed fix lets it run (see [Data-loss advisories](#data-loss-advisories)). If npm fails, `cotctl` prints npm's reason and the command to run, carries on with the current version, and does not retry that version for 12 hours — an install you interrupt with Ctrl-C counts too. The registry gets 30 seconds to answer each request, and a whole install that reaches five minutes is stopped and treated as failed. When another `cotctl` is already installing an update, the command carries on with the current version instead of waiting, and does not suggest the npm command: running it at that moment would collide with that install.
+A failed update never stops your command — unless an advisory names it, in which case it runs only once a fix is installed, or with the advisory named in `COTCTL_ACCEPT_ADVISORY`, which lets it run with a warning (see [Running an affected version anyway](#running-an-affected-version-anyway)). If npm fails, `cotctl` prints npm's reason and the command to run, carries on with the current version, and does not retry that version for 12 hours — an install you interrupt with Ctrl-C counts too. The registry gets 30 seconds to answer each request, and a whole install that reaches five minutes is stopped and treated as failed. When another `cotctl` is already installing an update, the command carries on with the current version instead of waiting, and does not suggest the npm command: running it at that moment would collide with that install.
 
 ## Data-loss advisories
 
@@ -90,6 +90,8 @@ npm view @cotctl/cli cotctl.advisories --json
 The advisories are kept in the [cache](#the-lookup-its-cache-and-turning-it-off): a run that cannot reach npm still knows the ones the last answered lookup brought. A new advisory reaches a machine within the 12 hours of the cache. A cache last written by a version older than 0.16.0 holds no advisories, so the next command looks them up again instead of trusting it for those 12 hours.
 
 The first advisory, `COTCTL-2026-001`, is the loss of card labels and allowed extensions on every StateMachine an `apply` or `workflows apply` updated, from 0.5.1 to 0.11.x. None of those versions reads advisories, so it stops nothing: update them by hand with `npm install -g @cotctl/cli`.
+
+The second, `COTCTL-2026-002`, published with 0.18.0, is the loss of Survey values on re-apply: from 0.1.0 to 0.17.x, re-applying a survey in the default (simplified) format erased the `hideEmpty`, `skipCodeValidation`, `symbolizes` and `textAlign` its questions store, and wrote an exported `min` or `max` of `null` as the type's default. It stops `apply` and `surveys apply` on 0.16.0 and 0.17.0 — `apply -f` and `apply --dir` of every kind included, since the check runs before the YAML is read. Versions older than 0.16.0 do not read advisories: update them by hand. A value a re-apply already erased is not restored by updating: write it again in a raw-format YAML (`cotctl surveys export --format raw`) and re-apply it, or re-apply a raw export taken before the loss — see [Surveys → Applying safely](../resources/surveys.md#applying-safely).
 
 ### Running an affected version anyway
 

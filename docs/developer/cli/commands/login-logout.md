@@ -32,7 +32,7 @@ The key thing to remember: `--url` is the **webclient** address (what you'd type
 | `--paste-token` | No | `false` | Paste a pre-generated ApiToken instead of authenticating, typed at a prompt (see below) |
 | `--token` | No | — | The same, supplied as an argument, a file or standard input — the form that works with no terminal (see below) |
 | `--yes` / `-y` | No | `false` | Overwrite an existing profile without asking. Required in CI, where the prompt cannot be answered (see [Overwriting an existing profile](#overwriting-an-existing-profile)) |
-| `--allow-unverified-company` | No | `false` | Continue when the environment cannot confirm which company the token belongs to |
+| `--allow-unverified-company` | No | `false` | Continue when the environment cannot confirm which company the token belongs to — only when the company request fails or answers no company; a CI login rarely needs it |
 
 ### Naming the profile
 
@@ -67,7 +67,9 @@ Profile "acme" already exists. Overwrite? (y/N) n
 Error: Login cancelled — the existing profile "acme" was not overwritten.
 ```
 
-With no terminal attached (a pipe, a CI job), it fails immediately unless `--yes` is given, with `Profile "<name>" already exists and there is no terminal to confirm the overwrite on.` The one case asked after authenticating is a profile that another process saved while `login` ran: by then the browser and password flows have minted their token, so a cancellation names the token it leaves behind.
+With no terminal attached (a pipe, a CI job), it fails immediately unless `--yes` is given, with `Profile "<name>" already exists and there is no terminal to confirm the overwrite on.` Since 0.18.0 `login` counts as having a terminal only when stdin, stdout and stderr all are and `CI` is unset, empty, `0`, `false` or `no`, as every other command does — it used to look at stdin alone. The one case asked after authenticating is a profile that another process saved while `login` ran: by then the browser and password flows have minted their token, so a cancellation names the token it leaves behind — and since 0.18.0 a Ctrl-C or Ctrl-D there cancels as an `n` does, with exit `1`, where it exited `0` with nothing printed.
+
+Since 0.18.0, a login that the company check refuses, or that you cancel at the unverified-company question, no longer leaves an ApiToken behind, and `--subdomain ""` — or one of blanks only — fails with exit `1` before any request, where a login that could not read the company back saved a profile with a blank label.
 
 ### Browser flow (the default)
 
@@ -125,8 +127,7 @@ echo "$CI_COTCTL_TOKEN" | cotctl login \
   --url https://web.cotalker.com \
   --subdomain acme \
   --token - \
-  --yes \
-  --allow-unverified-company
+  --yes
 ```
 
 All three forms are read before the API URL is discovered, before any request reaches the Cotalker backend and before `login` asks anything, so a missing or unreadable file, an empty or oversized stdin, or a terminal where `-` expects a pipe fails without waiting on the discovery.
@@ -174,6 +175,8 @@ Each ApiToken carries a `code` that includes a machine identifier — by default
 ### A note on permissions
 
 To apply resources (surveys, workflows, and so on) you need administration permissions in Cotalker. If a command later returns a `403`, that's the platform telling you the logged-in user lacks the required permission — ask the company's administrator to grant it.
+
+**The automatic re-login** that runs when a profile's session has expired asks for the password only when stdin and stderr are terminals (0.18.0+). With stderr redirected it stops at once, exit `1`, naming `cotctl login`, where it waited on a question nobody saw; a redirected stdout still does not stop it. A session refresh that gets no response is retried, and no longer asks for a new login.
 
 ### What the success line says
 
