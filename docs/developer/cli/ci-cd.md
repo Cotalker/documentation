@@ -100,7 +100,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install -g @cotctl/cli@0.17.0
+      - run: npm install -g @cotctl/cli@0.18.0
       # Offline — no credentials required
       - run: cotctl validate --dir config/
 
@@ -117,7 +117,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install -g @cotctl/cli@0.17.0
+      - run: npm install -g @cotctl/cli@0.18.0
       - run: cotctl apply --dir config/ -y
 ```
 
@@ -177,6 +177,8 @@ A common pattern is: gate each sensitive kind with a scoped `--dry-run --fail-on
 
 <div className="alert alert--info">
 
+**0.18.0 changed several codes.** A data-loss advisory (`COTCTL-2026-002`) stops `apply` and `surveys apply` on 0.16.0 and 0.17.0 with `5`, so a job pinned to either version stops at its first apply: pin 0.18.0. Among the other moves: a Schedule hook with `api: cotalker` and an absolute URL (`0` → `2`), and one with a path (`2` → `0`); a Workflow permission code no AccessRole grants (`--dry-run` `1` → `2`, and an apply under `-y` that sent it now stops with `2`); a bot whose `maxIterations` is above what the webclient's bot builder saves — `10000`, or a higher value the bot already stores (now `2`, every kind with a bot); every refusal of a `partial: true` Workflow or PropertyType (`1` → `2`); a Workflow whose state names a Property that does not exist (`3` → `1`, refused before its first write); a deactivated state or SLA named without `isActive` (`1` → `2`, before any write); a `table` text column above 1000 characters, a `min` or `max` the server refuses, and a raw `exec.filter.filter` that does not parse (`validate` `1`, every apply `2`, where the apply used to fail at the server); `slas get` and `slas export` on an inactive workflow (`1` → `0`), `slas apply` there (`2` → written); a 401 while `slas list` or `slas apply` reads a workflow (`0` or `2` → `1`); `schedules list -l` with anything but a positive integer, and its `COTCTL_COMPANY_ID` mismatch (now `2`); a Schedule update from a profile without `admin-schedules-write`, where the backend enforces it (`0` → `1`, its `--dry-run` included); and a Ctrl-C at a prompt of `routines test`, `mcp install`, `mcp remove`, `skills install`, `skills uninstall` or the late overwrite prompt of `login` (now `1`). Without a terminal, a command that needs an answer now fails at once instead of waiting.
+
 **0.17.0 changed a few codes.** `validate` with `--skip-semantic-validation` on a file or directory holding a kind other than Survey exits `1`, where `validate -f` ignored the flag; a `table` text column whose `min` is above its `max` fails `validate` (`1`) and every apply (`2`, `--dry-run` included); `skills install` and `skills uninstall --all` exit `1` where a newer `cotctl` wrote the scope's record. A step that searches stderr for `[cotctl deprecation]` stops matching: the warnings now contain `(cotctl release-notes `.
 
 **0.16.0 changed a few codes.** A command a [data-loss advisory](./commands/update.md#data-loss-advisories) names exits `5` without running; a `partial: true` Workflow the merge refuses exits `2` from `workflows apply`, `apply -f` and `apply --dir` (`1` → `2`), as a `partial: true` Bot, Routine, SLA or Schedule already did; `slas apply` and `apply --dir` exit `0` on an SLA they created or updated, where every SLA write ended in `1` since 0.12.0 — and `apply --dir` without `--continue-on-error` stopped there, so the files after the first SLA file were never applied: review them, or run the same `apply --dir --dry-run`, before the first run on 0.16.0; `validate --remote` exits `1` on a Survey a Workflow names that the server does not have, as `apply --dry-run` already did; `logs get --parts stage:<key>` exits `1` for a log without that stage (`0` → `1`); and a `COTCTL_COMPANY_ID` mismatch exits `2` from `schedules logs`, `webhooks list` and `webhooks logs` (`1` → `2`). A `-l` that is not a positive integer on `schedules logs`, `webhooks list` and `webhooks logs` now exits `2` before any request.
@@ -190,7 +192,7 @@ A common pattern is: gate each sensitive kind with a scoped `--dry-run --fail-on
 A kind gets the **same code from its own command as from `cotctl apply`**:
 
 - **Survey, User and JobTitle** exit `2` for what they check before writing — schema, references, a renamed code — through `apply -f` as through `surveys`, `users` and `jobtitles apply`. A check the server keeps them from making (a pinned User `id` it fails to look up, a JobTitle it fails to read) exits `1`.
-- **AccessRole, PropertyType, Property and Workflow** exit `1` for theirs, through `apply -f` as through `roles`, `property-types`, `properties` and `workflows apply` — except a Workflow state machine whose `code` a deactivated state machine holds, which every command refuses with `2`, and, since 0.16.0, a `partial: true` Workflow that is not valid once merged with the stored one, which exits `2`.
+- **AccessRole, PropertyType, Property and Workflow** exit `1` for theirs, through `apply -f` as through `roles`, `property-types`, `properties` and `workflows apply` — except a Workflow state machine whose `code` a deactivated state machine holds, which every command refuses with `2`; every refusal of a `partial: true` Workflow (since 0.16.0 for the merge's, since 0.18.0 for all) or PropertyType (since 0.18.0), which exits `2`; and, since 0.18.0, a Workflow permission code no AccessRole grants, a deactivated state named without `isActive`, and a bot whose `maxIterations` is above `10000` or the higher value it already stores, which exit `2`.
 - **Webhook, Routine, Bot, SLA and Schedule** — which `apply -f` does not take — exit `2` from their own commands for what the YAML gets wrong: the schema, an SLA whose state machine or states don't resolve, a schedule's invalid `cron`, a bot version or routine the catalog doesn't have. A catalog that cannot be read exits `1`.
 - **`cotctl validate` exits `1` for a validation failure, not `2`** — which surprises most people wiring up their first gate, because `validate` is the command whose whole job is validation.
 
