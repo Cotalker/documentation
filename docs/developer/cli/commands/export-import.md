@@ -131,7 +131,11 @@ Two consequences to plan for:
 
 **`surveys export` writes a table text column's `max` unless it is 1000** (0.17.0), the default such a column is now sent with — 5000 included, which earlier versions left out. Re-applying an export made with 0.17.0, on a server without the 1000-character cap, keeps the column as stored; an export made with an earlier `cotctl`, applied with 0.17.0, lowers a column stored with 5000 to 1000 on its first apply. See [Question types → `table`](../resources/surveys/question-types.md#table--a-grid-of-repeating-rows).
 
-A few exports still send an update on their first re-apply: `users export` leaves out an inactive access role (with a warning), so the re-apply removes it from the user; `routines export` writes the routine's `code` as its `display` when it stores none; the first re-apply of a survey built in the web app rewrites it in `cotctl`'s shape — in the raw format too; and the first re-apply of a survey that stores the legacy `subtype: long_text` sends `short_text` in its place.
+**Re-applying a survey export keeps what the survey stores** (0.18.0). An update now keeps the fields a question leaves out, in either format, and writes no default the stored survey lacks — see [Surveys → Applying safely](../resources/surveys.md#applying-safely). So re-applying an export no longer erases a stored `hideEmpty: false`, `help: ''` or empty `exec.filter.filter`, a raw export of a survey created in the simplified format re-applies with `No changes` where the server merges the update, and `surveys export` writes a `min` or `max` the survey does not store as `null` in the simplified format, which an update now sends as null. Before 0.18.0, re-applying a simplified export erased the `hideEmpty`, `skipCodeValidation`, `symbolizes` and `textAlign` a survey stores — the loss behind the data-loss advisory `COTCTL-2026-002`; an export taken before 0.18.0 still erases an empty `exec.filter.filter` when it is re-applied, so export the survey again.
+
+**A raw survey export can fail its own `validate`.** The server stores a `table` column's `exec` without parsing it, and the raw format refuses one that does not parse in any stage — and, since 0.18.0, a raw `exec.filter.filter` that does not parse, a text column above 1000 characters, or a `min` or `max` the server refuses. Fix the value the error names, or export the survey in the simplified format, which refuses a column's script only in `preload` and `validate`.
+
+A few exports still send an update on their first re-apply: `users export` leaves out an inactive access role (with a warning), so the re-apply removes it from the user; `routines export` writes the routine's `code` as its `display` when it stores none; the first re-apply of a survey built in the web app can still send an update that brings it to `cotctl`'s shape, and its dry run names each field it changes; and the first re-apply of a survey that stores the legacy `subtype: long_text` sends `short_text` in its place.
 
 ### Keeping scripts out of YAML
 
@@ -143,7 +147,7 @@ cotctl surveys export order_request -c acme \
   --extract-scripts ./scripts/
 ```
 
-Now the JavaScript lives in real `.js` files your editor and Git can handle properly.
+Now the JavaScript lives in real `.js` files your editor and Git can handle properly. Without `-o`, since 0.18.0 only the YAML goes to stdout and the `Scripts extracted to …` line goes to stderr, so `> survey.yaml` writes a file that is YAML from its first line.
 
 ## The round-trip in full
 

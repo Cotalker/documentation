@@ -4,7 +4,7 @@ sidebar_label: apply
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/commands/apply.ts, src/lib/yaml-discovery.ts, src/lib/survey-validator.ts, src/lib/migration-diagnostics.ts, docs/commands/apply.md @ acc260a9 (2026-11-14) -->
+<!-- source: repositories/cotctl/src/commands/apply.ts, src/lib/yaml-discovery.ts, src/lib/survey-validator.ts, src/lib/migration-diagnostics.ts, docs/commands/apply.md @ 181697b5 (2026-11-28) -->
 
 `cotctl apply` is the command that actually changes a Cotalker environment. It takes your YAML and makes the platform match it — creating resources that don't exist and updating those that do. This is the verb you'll use most, so it's worth understanding well.
 
@@ -129,7 +129,7 @@ Because questions are matched by `identifier`, not position, edits behave intuit
 | You want to… | Do this | Result |
 |---|---|---|
 | Add a question | Add it to `questions[]` | Created |
-| Remove a question | Delete it from `questions[]` | Deactivated (not hard-deleted). An interactive apply asks first; `-y` skips the question and `apply --dir` never asks it. A dry run flags it as `⚠ DANGER` |
+| Remove a question | Delete it from `questions[]` | Never hard-deleted: removed from the survey and left active where the server merges the update (0.18.0+), deactivated where the update writes the whole survey. An interactive apply asks first; `-y` skips the question and `apply --dir` never asks it. A dry run flags it as `⚠ DANGER`, saying which of the two happens |
 | Edit a question | Change its fields, keep the `identifier` | Updated, ID preserved |
 | Reorder questions | Reorder `questions[]` | Order changes, IDs preserved |
 
@@ -193,7 +193,7 @@ Since **0.14.0**, every update — `apply -f`, `apply --dir` and each per-kind `
 - **A stage that omits `version` keeps its stored version.** Write `version: null` to send it back to the bot type's default.
 - **Nothing to change, nothing sent.** A key whose value the server already holds is left out of the request, and a resource left with nothing to send gets no request at all.
 
-Two things still travel exactly as written: **each question a survey YAML declares** — matched by `identifier`, which keeps its ID, but a field the question omits takes its default (`required: false`, …), not its stored value, so declare every field a question should keep. The exception, since 0.15.0, is a question's `display` — a field's placeholder, a `datetime`'s input labels: a question or table column that keeps its identifier and its type keeps its stored `display`, unless the YAML sets it (see [Surveys](../resources/surveys.md)). The other is a **webhook's `context`**. And two flags keep the old behaviour on purpose: `--legacy-replace-workflows` (on `apply` and `workflows apply`) and `surveys apply --legacy-replace` build the update from the create defaults, so what the YAML omits is wiped.
+**A survey's questions** followed a rule of their own until 0.18.0: each declared question was written whole, so a field it omitted took its default (`required: false`, …), not its stored value. Since 0.18.0 a question that keeps its identifier keeps the fields it leaves out, in either format — and, where the backend supports it, the server merges the survey update over the stored survey instead of receiving the whole survey. See [Surveys → Applying safely](../resources/surveys.md#applying-safely). One thing still travels exactly as written: a **webhook's `context`**. And two flags keep the old behaviour on purpose: `--legacy-replace-workflows` (on `apply` and `workflows apply`) and `surveys apply --legacy-replace` build the update from the create defaults, so what the YAML omits is wiped.
 
 <div className="alert alert--warning">
 
@@ -201,7 +201,7 @@ Two things still travel exactly as written: **each question a survey YAML declar
 
 </div>
 
-**Where the backend supports it, the server reports the changes a Routine update made** (0.16.0), unless the YAML reorders `body.stages`: that update is still written as on older backends, with a warning saying so. On such a backend, when the YAML keeps the order of `body.stages`, a routine input written over another stored one keeps nothing of it, and `--dry-run` asks the server to validate the update without saving it; a profile without write permission gets `cotctl`'s own preview, with a warning. See [Routines](../resources/routines.md#immutability-and-updates).
+**Where the backend supports it, the server reports the changes an update made** — a Routine's since 0.16.0, and since 0.18.0 a Survey's, a Schedule's, a workflow's Group, TaskGroup, state machines and states, an SLA's, and a JobTitle's, PropertyType's and User's. On such a backend `--dry-run` asks the server to validate the update without saving it, and otherwise shows `cotctl`'s own preview — as it does, with a warning, for a profile without write permission. The server's `ops`, `warnings` and side effects reach the result and `--json` (see [JSON output](#json-output)), and a write that finds the entity changed since `cotctl` read it saves nothing, with exit `1`. A YAML that reorders a list the server pairs by key — a Routine's `body.stages`, an SLA's `pb.stages`, a state's `next` — is the exception: that update is still written as on older backends, with a warning saying so. See [Routines](../resources/routines.md#immutability-and-updates), [Surveys](../resources/surveys.md#applying-safely) and [Schedules](../resources/schedules.md#updates-where-the-backend-supports-it).
 
 **An apply whose write the server answers with no document** now says `could not confirm the write`, since `cotctl` cannot know whether anything was written; the run still exits `1`. Before 0.16.0 every SLA create and update ended that way, with `nothing was written` and exit `1`, although the write had happened: `slas apply` and `apply --dir` now report the SLA `created` or `updated` and exit `0`.
 
@@ -220,7 +220,7 @@ schemaNodes:
     display: Serial number
 ```
 
-The other fourteen nodes travel as stored. It works for six kinds, on the keyed lists below, wherever those kinds are applied — `apply --dir`, `apply -f` (a PropertyType or a Workflow), and `property-types`, `bots`, `routines`, `slas`, `schedules` and `workflows apply`:
+The other fourteen nodes travel as stored. It works for seven kinds, on the keyed lists below, wherever those kinds are applied — `apply --dir`, `apply -f` (a PropertyType, a Workflow or, since 0.18.0, a Survey), and `property-types`, `bots`, `routines`, `slas`, `schedules`, `surveys` and `workflows apply`:
 
 | Kind | List | Elements matched by |
 |---|---|---|
@@ -231,6 +231,7 @@ The other fourteen nodes travel as stored. It works for six kinds, on the keyed 
 | Routine | `body.stages` | `key` |
 | Sla | `pb.stages` | `key` |
 | Schedule | `body.stages` | `key` |
+| Survey (0.18.0+) | `questions`, simplified format only | `identifier` |
 
 - **A named element is completed from its stored pair**, so it may leave out what the schema otherwise requires — a node's `basicType`, a state machine's `name`, `propertyType` and `asset`, a state's `type`, a stage's `name`, a bot's `start`, a property type's or routine's `display`, an SLA's `display`, `start`, `end`, `data` and `pb`, a schedule's `time` and `body`. The merged document is then validated whole: a problem in what you wrote refuses it, naming the element (`schemaNodes[key="serial"].basicType: …`).
 - **A named stage's `data` and `next` merge key by key.** Write one key to change it — `next: { ERROR: notify }` reroutes one branch and keeps the others. A key written as `null` is removed, and `data: {}` or `next: {}` empties the field (`next: {}` makes the stage end the run). On a schedule this needs a backend that stores `body.stages` as sent (0.18.0+); on an older one, a `null` over a key the stored stage holds with a value, or a `{}` over a `data` or `next` that has keys, is refused instead, since that scheduler keeps a key the body leaves out — over nothing to remove, it passes and changes nothing. See [Schedules](../resources/schedules.md#updates-where-the-backend-supports-it).
@@ -244,13 +245,13 @@ Exceptions worth knowing before you rely on it:
 - **A workflow slot written as `bots: []` is still emptied**, deleting the bot stored there with its stages; the dry run and the apply warn about it. Leave `bots` out to keep the bot.
 - **A bot's `commands: []` deletes nothing** under the marker, and `cotctl bots apply` does not ask for the bot name then (its confirmation prompt still runs unless `-y`).
 - **A stage named under another bot type** than its stored pair is not completed: it replaces that stage as written, with a warning. Editing a stored `PBScript` stage still needs `--allow-script-bots`.
-- **Not covered:** a routine's `dataType` (a partial routine that declares it is refused), a survey's questions, lists of plain values such as permission codes, and every other kind. `--legacy-replace-workflows` refuses the marker.
+- **Not covered:** a routine's `dataType` (a partial routine that declares it is refused), a raw-format survey, lists of plain values such as permission codes, and every other kind. `--legacy-replace-workflows` and `surveys apply --legacy-replace` refuse the marker. See [Partial surveys](../resources/surveys.md#partial-surveys).
 
-**A `partial: true` document the apply refuses** — no stored entity, a key it cannot pair, or a merged document that is not valid — exits `2` for a Bot, Routine, SLA or Schedule, and `1` for a PropertyType. A Workflow exits `2` (since 0.16.0; it was `1`) for a key it cannot pair and for a merged document that is not valid — a state, transition or state machine it names that is not stored and leaves out what a new one needs, a key named twice, a key the stored list repeats, a bot slot holding several stored bots — and for a deactivated state machine it names. A `partial: true` Workflow still exits `1` when the schema rejects the YAML before the merge (a state `type` other than `new`, `in-progress` or `closed`), when its `nameCode` or `id` is not stored, when a state machine it names is stored pointing at a `propertyType` or `asset.propertyType` that no longer exists, and when it comes with `--legacy-replace-workflows`.
+**A `partial: true` document the apply refuses** — no stored entity, a key it cannot pair, or a merged document that is not valid — exits `2` for every kind since 0.18.0. A PropertyType exited `1`, and so did a Workflow when the schema rejected the YAML before the merge, when its `nameCode` or `id` was not stored, when a state machine it named was stored pointing at a `propertyType` or `asset.propertyType` that no longer exists, and when it came with `--legacy-replace-workflows`; a pipeline that matched `1` for those matches `2`. A `partial: true` document still exits `1` for anything it would exit `1` for without the marker.
 
 **Only `true` is read.** That is a different refusal: any other value of `partial` — `false`, `null`, a string — and the key on any other kind are refused before anything is sent, whatever the document holds: `apply -f` exits `2`, and `apply --dir` treats the file as unreadable (exit `1`). In 0.13.0 the key was dropped without a word on a PropertyType, AccessRole, Property, User, Workflow or Survey, which then applied as complete documents — so a YAML that carries the key on those kinds now fails until you remove it.
 
-`cotctl validate` reads nothing stored, so it checks a partial PropertyType or Workflow on its own fields only (a new `S5` warning under `--dir`); the merged document is checked by `apply`, its `--dry-run` included — for Bot, Routine, SLA and Schedule, which `validate` does not recognise, that is the only check before a write.
+`cotctl validate` checks a partial PropertyType, Workflow or Survey on its own fields only (an `S5` warning under `--dir`); the merged document is checked by `apply`, its `--dry-run` included — for Bot, Routine, SLA and Schedule, which `validate` does not recognise, that is the only check before a write. Since 0.18.0, `validate --remote` looks up the stored Workflow a partial Workflow edits (`R6`) and each Survey it names (`R3`), and fails one the dry run would refuse.
 
 ## Directory mode
 
@@ -388,7 +389,9 @@ With `--json` (new in 0.14.0), stdout carries one JSON object per result instead
 {"file":"schedules/digest.yaml","entity":"Schedule","identifier":"sched_daily_digest","action":"updated","statusCall":"activate"}
 ```
 
-A Routine result also carries `ops` when the server reports them. `ops` lists the changes the server reported; empty means nothing was saved. A failed document is a line with `"action": "would-error"` and an `error` object — with the server's `code` and `data` when the server refused a Routine update, where the backend supports it; a skipped one has `"action": "skipped"`; a resource `--rollback` deactivated has `"action": "rolled-back"`. No summary is printed and the exit codes do not change. Without `-y`, the preview, the prompt and `Apply cancelled.` go to **stderr**, so stdout carries nothing but JSON.
+A result also carries `ops` when the server reports them — a Routine's since 0.16.0, and since 0.18.0 every kind whose update the server reports (see [What an update sends](#what-an-update-sends)). `ops` lists the changes the server reported; empty means nothing was saved. Next to it, `warnings` and `effects` carry the server's warnings and side effects exactly as it sent them, whenever it returned any; each side effect is also a `destructiveChanges` entry of severity `warning`, so it never changes an exit code. A failed document is a line with `"action": "would-error"` and an `error` object — with the server's `code` and `data` when the server refused an update it reports, where the backend supports it; a skipped one has `"action": "skipped"`; a resource `--rollback` deactivated has `"action": "rolled-back"`. No summary is printed and the exit codes do not change. A password a User's YAML writes shows as `[REDACTED]` in its `ops`; every other value of `ops` and `diff` — a stage's `data` among them — prints as the update writes it, so treat the output as you treat the YAML.
+
+Since 0.18.0 `users apply`, `jobtitles apply`, `property-types apply` and `slas apply` take `--json` too, printing one object per result on stdout as `routines apply --json` and `schedules apply --json` do. Without `-y`, the preview, the prompt and `Apply cancelled.` go to **stderr**, so stdout carries nothing but JSON.
 
 ### It's safe to run twice
 

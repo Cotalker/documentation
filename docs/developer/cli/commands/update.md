@@ -91,6 +91,8 @@ The advisories are kept in the [cache](#the-lookup-its-cache-and-turning-it-off)
 
 The first advisory, `COTCTL-2026-001`, is the loss of card labels and allowed extensions on every StateMachine an `apply` or `workflows apply` updated, from 0.5.1 to 0.11.x. None of those versions reads advisories, so it stops nothing: update them by hand with `npm install -g @cotctl/cli`.
 
+The second, `COTCTL-2026-002`, published with 0.18.0, is the loss of Survey values on re-apply: from 0.1.0 to 0.17.x, re-applying a survey in the default (simplified) format erased the `hideEmpty`, `skipCodeValidation`, `symbolizes` and `textAlign` its questions store, and wrote an exported `min` or `max` of `null` as the type's default. It stops `apply` and `surveys apply` on 0.16.0 and 0.17.0 — `apply -f` and `apply --dir` of every kind included, since the check runs before the YAML is read. Versions older than 0.16.0 do not read advisories: update them by hand. A value a re-apply already erased is not restored by updating: write it again in a raw-format YAML (`cotctl surveys export --format raw`) and re-apply it, or re-apply a raw export taken before the loss — see [Surveys → Applying safely](../resources/surveys.md#applying-safely).
+
 ### Running an affected version anyway
 
 `COTCTL_NO_UPDATE_CHECK` does not turn the advisories off. To run a command an advisory stops, name the advisory in `COTCTL_ACCEPT_ADVISORY`, with the id the message gives:
