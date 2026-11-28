@@ -4,7 +4,7 @@ sidebar_label: Release notes
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/CHANGELOG.md @ acc260a (2026-11-14) -->
+<!-- source: repositories/cotctl/CHANGELOG.md @ 181697b (2026-11-28) -->
 
 What changed in each published release of `cotctl`, newest first — with the migration steps you need when something breaks.
 
@@ -27,6 +27,484 @@ npm install -g @cotctl/cli@latest
 </div>
 
 <!-- releases:start — the cotctl release job inserts each new release right below this line. Newest first. -->
+
+## 0.18.0 — 2026-11-28
+
+The headline is **re-applying a Survey no longer erases what it stores**. From 0.1.0 to 0.17.x, re-applying a Survey in the simplified format, the default, erased the `hideEmpty`, `skipCodeValidation`, `symbolizes` and `textAlign` its questions store, and wrote an exported `min` or `max` of `null` as the type's default. 0.18.0 keeps them, and publishes the data-loss advisory `COTCTL-2026-002` for that loss: 0.16.0 and 0.17.0 no longer run `cotctl apply` or `cotctl surveys apply` until you update. Updating does not bring back a value a re-apply already erased; *Breaking changes* says how to write it back.
+
+More broadly, a Survey update now keeps what the YAML leaves out, where it used to erase it or write a default. The rest of the release has the server merge a Survey update over the stored Survey, and report the changes of Schedule, Workflow, SLA, JobTitle, PropertyType and User updates, where the backend supports it, as it already did for Routines; writes `isActive` on states and SLAs, and reads and applies the SLAs of an inactive Workflow; adds Survey `tags` and reads `partial: true` on a Survey; has `validate` and the dry run refuse many more values the server refuses or the webclient cannot use; refuses an absolute URL in a `cotalker` Schedule hook; and makes every command that asks a question fail at once without a terminal, instead of waiting for an answer. Read *Breaking changes* before the first run on 0.18.0; the *Migration* checklist at the end of this section lists the main steps.
+
+### ⚠ Breaking changes
+
+Grouped by theme. Each group says who it affects and what to do.
+
+#### Data-loss advisory `COTCTL-2026-002`: 0.16.0 and 0.17.0 stop `apply` and `surveys apply`
+
+This release publishes `COTCTL-2026-002`, the advisory for the Survey data a re-apply in the simplified format erases (see the next group). It affects every version from 0.1.0 to 0.17.x, and 0.18.0 fixes it. On 0.16.0 and 0.17.0, the versions that read advisories, `cotctl apply` and `cotctl surveys apply` no longer run, `--dry-run` included. `apply` stops with `-f` and with `--dir`, whatever kinds the YAML holds, since the check runs before the YAML is read. Each kind's own apply command other than `surveys apply`, such as `workflows apply`, is not named and still runs, and so does `surveys export`, to back up what is stored.
+
+- With `-y`, or without a terminal, the command exits `5` and prints the command that updates `cotctl`.
+- At a terminal without `-y`, when npm lists a release that fixes the advisory, `cotctl` first offers to update, which installs that release and runs the command again. Declining exits `5` too, and Ctrl-C at the offer exits `1`. When npm could not be reached, or lists no fixing release, there is no offer: the command exits `5` at once.
+- `cotctl` looks up npm at most once every 12 hours, so the stop can take up to 12 hours to appear.
+- Versions before 0.16.0 do not read advisories: nothing stops them, and their re-applies still erase those values.
+
+- **Who this affects:** everyone on 0.16.0 or 0.17.0 who runs `apply` or `surveys apply` — a pipeline there now exits `5` — and everyone who re-applied a Survey in the simplified format with an earlier version.
+- **What to do:**
+  - Run `cotctl update`, or install 0.18.0, and run the command again.
+  - To run an affected version anyway, set `COTCTL_ACCEPT_ADVISORY` to `COTCTL-2026-002`: the command runs with a warning on stderr, and a re-apply erases those values as before.
+  - Updating does not restore a value a re-apply already erased. Write `hideEmpty`, `skipCodeValidation`, `symbolizes` and `textAlign` again in a raw-format YAML — the format `cotctl surveys export --format raw` writes — and re-apply it with `cotctl surveys apply -f` or `cotctl apply -f`, which read the format from the YAML itself. The raw format takes no `null` `min` or `max`: write those back as `min: null` or `max: null` in a simplified YAML, which 0.18.0 sends as `null`. A raw export taken before the loss also restores the four fields, but it writes back every other value as it was then, so run it with `--dry-run` first. The webclient's Survey editor has no control for any of the four fields.
+  - See [Data-loss advisories](./commands/update.md#data-loss-advisories) for how advisories work.
+
+#### Re-applying a Survey keeps the stored fields the YAML leaves out
+
+An update of a Survey — by `surveys apply`, `apply -f` or `apply --dir` — now keeps the stored value of a field the YAML leaves out, where it erased it or wrote the format's default.
+
+- **Simplified format.** A question, its title or a `+table` column that keeps its type keeps the stored `hideEmpty`, `skipCodeValidation`, `saveOnChange`, `symbolizes` and `textAlign`, which the format has no key for. A question or column that keeps its identifier and type gets no default for a `help`, `required`, `isReadOnly`, `twoColumns`, `exec`, `translations`, `subtype`, `min` or `max` it leaves out where the stored one holds no value — none, `null`, or an empty list such as a legacy `exec: []`. Inside a stored `exec` or `translations`, the update adds no stage, `src`, `context` or language the stored one lacks, so re-applying the export of a question whose `exec` holds one stage reads `No changes`. A new question, or one whose type changes, still gets every default, and a stage or language the stored one holds and the YAML leaves out still takes the default, which clears it.
+- **Raw format.** A question or `+table` column that pairs with a stored one and leaves out `help`, `required`, `isReadOnly`, `exec` or `translations`, or — while keeping its type — `hideEmpty`, `skipCodeValidation`, `saveOnChange`, `symbolizes`, a `textAlign` the server takes (`left`, `right` or `center`) or a `subtype` the server takes on its type, keeps the stored value, or the lack of one. Only a new question is written editable: a raw YAML that left `isReadOnly` out of a stored read-only question made it editable, and now it stays read-only. A raw `+table` `textnumber` column that leaves out `subtype` is no longer refused, with exit `2`, as changing its type.
+- **At the root**, the update writes no default for a key neither the YAML nor the stored Survey holds — `isActive`, `nameTranslations`, `onlySubSurvey`, `onlyChannelCreation`, `responders`, `permissionsV2`, `propertiesChannel`, `propertiesLimit`, `editable` or `hidden`. A create, and `--legacy-replace`, still write their defaults.
+
+So re-applying an export in the other format no longer rewrites those values: the raw export of a Survey created in the simplified format no longer erases each `required: false`, empty `exec` and empty translations, and the simplified export of a Survey a raw apply rewrote no longer writes them back. The first raw re-apply of a Survey built in the webclient no longer adds `nameTranslations` or `onlySubSurvey` where the Survey lacks them, nor erases its `required: false`, although the first re-apply of an export of such a Survey can still send an update. And `surveys export` now writes an `exec.filter` stage whose `filter` is empty, as stored (`filter: ""`), so re-applying the export no longer erases it.
+
+Two losses remain:
+
+- **A `+table` column's `group`**, which neither export writes, is still erased by a re-apply in either format.
+- **An update that writes the whole Survey still loses a question's `saveOnChange`**, which it does not store. It now warns when it erases a stored `true`, naming up to five questions or columns, in a dry run too, and `-q` keeps that warning. It also no longer compares a question's `saveOnChange`: a raw YAML that sets one the Survey does not hold reads `no-op` where it read `would-update` on every run.
+
+- **Who this affects:** anyone who re-applies Survey YAML, above all exports, and pipelines that relied on a re-apply to erase a stored value or to fill in a default.
+- **What to do:**
+  - To clear one of these fields, write its empty value in the raw format — `hideEmpty: false`, `help: ''`, `textAlign: left` — or `saveOnChange: false`, which only an update the server merges stores (see *Survey updates the server merges*). The simplified format cannot clear `hideEmpty`, `skipCodeValidation`, `saveOnChange`, `symbolizes` or `textAlign`.
+  - In the raw format, write `required: false` to make a stored required question optional, and `isReadOnly: false` to make a stored read-only question editable: leaving the key out used to do it.
+  - A YAML cannot set `exec` or `translations` to `null`, and `exec: {}` or `translations: {}` empties the stored one only where the update writes the whole Survey, so removing one on every backend takes `--legacy-replace`.
+  - Write in the YAML any default a pipeline relied on an update to fill in, or get it from a create or from `--legacy-replace`.
+  - Export again any Survey exported before 0.18.0 whose `exec.filter` holds an empty `filter`: the older export still erases it.
+
+#### `min: null` and `max: null` in the simplified format
+
+- **A simplified question's or `+table` column's `min: null` or `max: null` is sent as `null`**, where it was sent as the type's default (`0`, `1`, `100`, or a text's `1000` or `5000`). The webclient's survey builder saves an emptied field as `null` on a `textinput`, `image` or `file` question and on a `+table` column, and `surveys export` writes a stored `null` back, so re-applying that export changed the Survey; now it changes nothing. A key left out still takes the default, except on an update of a question or column that stores none or `null` there, which stays without one.
+- **`surveys export` writes as `null` a `min` or `max` the Survey does not store**, on every type with a default but `survey`, where it left the key out. A create or `--legacy-replace` from that export now sends `null` instead of the default; an update re-applies either export unchanged.
+- **What a `null` now means.** On a `listquestion`, `property`, `person` or `api` question, a `max: null` written by hand allowed a single selection and now allows any number — the server caps the first three at 9999. On a `+table` selection column, `max: null` is sent as `null` too, where it sent `1`: the webclient still takes one selection per cell and its survey builder saves the column back with `max: 1`, while the server reads it as no maximum. The server counts a `min: null` as `0`, or checks no minimum at all on an `image`, `file`, `api` or `survey` answer; in the webclient, a `required` question with `min: null` needs at least one answer, and one with `min: 0` does not, except inside a sub-survey's dialog.
+- **`max: null` on a simplified `survey` question is refused** by the dry run and the apply, with exit `2`, on a create or where the stored `max` is not `null` already — where it is, they warn — and `validate` warns, also under `--skip-semantic-validation`. The simplified format sent `1` there; the webclient reads a `null` as a limit already reached, so it never shows the button that adds a sub-survey.
+
+- **Who this affects:** anyone who writes `min: null` or `max: null` in a simplified Survey to get the default, and scripts that read an export and expect `min` or `max` to be absent.
+- **What to do:** leave the key out to get the default. On a `survey` question, write a number, or leave `max` out — a create takes `1` and an update keeps the stored value. A script that reads an export now finds `null` where the key was absent.
+
+#### Survey updates the server merges
+
+Where the backend supports it, the server now merges a Survey update over the stored Survey, instead of the update writing the whole Survey (see *Added*). A create, an update under `--legacy-replace` and some `+table` column edits still write the whole Survey. For a YAML that applied before, three things change:
+
+- **A question the YAML leaves out stays active.** The merge removes it from the Survey, where a whole-Survey write deactivates it. The `danger` finding that names it — still `survey.questions-deactivated` — and the confirmation `surveys apply` and `apply -f` ask before going ahead say which of the two happens; a `-y` run that does not know yet which one the server takes names both. `--legacy-replace`, deprecated, still writes the whole Survey and so deactivates it.
+- **A question removed and listed again, or a stored question no Survey lists, is relinked or adopted**, keeping its `_id` and the answers that point at it, where the apply refused it with exit `2` before sending anything. Editing a question another Survey also lists warns that the edit reaches that Survey too. `validate --remote` cannot know whether an apply will relink a question, so it warns of a removed question listed again and exits `0` if nothing else fails, where it exited `1`; a stored question no Survey lists still fails `validate --remote`. On older backends, and for an update that writes the whole Survey, the apply still refuses both.
+- **The `--dry-run` of a merged update lists what that update sends**, in its text and in the `diff` of `--json`. It no longer lists a stored question field the YAML leaves out, which the server keeps, and it names `onlyChannelCreation`, `responders` and a question's `label`, which only the merge stores, where it printed `Would UPDATE` without naming a field.
+
+The `diff` of a Survey's dry run also changes shape, for every update:
+
+- **A `+text` title the update adds or removes before a question** is an entry on that question's `label`, carrying the title's text — `questions[identifier="q"].label` — where it was an entry on the title itself, `questions[identifier="q_label"]`. The compact diff counts titles apart (`+ questions[].label ×3`), so `+ questions[] ×N` counts questions only.
+- **A SurveyChat added or removed whole** has one entry per key of its own — `chat[2].order`, `chat[_id="…"].isActive`, and so on. One removed whole that holds an item with no identifier, or two with the same one, is named by its `_id`, `chat[_id="…"]`, not by its stored index.
+- **Reordering the questions of a SurveyChat, or removing its first one,** is one `changed` entry on the chat's `contentArray` (`chat[0].contentArray`), where it read as a chat removed and another added, with `deleted` questions the update kept.
+
+- **Who this affects:** pipelines that rely on an update to deactivate an omitted question or to refuse a reused identifier, and scripts that read the `diff` of a Survey's `--json`.
+- **What to do:** read the `danger` finding, which says which of the two happens to an omitted question. Give a question another identifier where relinking it is not what you meant; where `validate --remote` refuses an identifier as another Survey's, `--dry-run` says whether the server adopts the question instead. Update scripts that read the `diff` to the shapes above; verdicts, actions and exit codes do not change.
+
+#### `partial: true` on a Survey edits only the questions it names
+
+`partial: true` on a Survey document is now read: 0.14.0 to 0.17.0 refused it with exit `2` before sending anything. The document's questions are matched with the stored ones by `identifier`. A named question may leave out `type` and `label`, the document may leave out `name`, and the stored questions it leaves out stay as they are, in their places.
+
+```yaml
+kind: Survey
+code: registro_empleado
+partial: true
+questions:
+  - identifier: re_nombre
+    help: "Full name, as on the ID card"
+```
+
+- The merged Survey is validated whole before anything is sent, on any backend. `validate` checks the document alone, without the semantic pass and, with `--remote`, without the remote checks: only the apply, its dry run included, reads the stored Survey it merges with.
+- The marker never creates a Survey, reads the simplified format only, refuses a stored Survey that does not read back through it, and is refused together with `--legacy-replace`.
+- 0.13.0 dropped the key without a warning and applied the fragment as the whole Survey, deactivating every question it left out.
+
+- **Who this affects:** anyone with a Survey YAML that carries `partial: true`.
+- **What to do:** remove the key from a Survey YAML that should still be applied whole, or that creates its Survey. Check `cotctl --version` before applying a partial Survey.
+
+#### Survey validation: new refusals and warnings
+
+Unless a refusal below says otherwise, `validate` fails it with exit `1`, and `surveys apply`, `apply -f` and `apply --dir`, `--dry-run` included, refuse the Survey with exit `2` before sending anything.
+
+**Refused now, even with `--skip-semantic-validation`:**
+
+- **A `min` or `max` above 1000 on a `textinput` column of a `+table`**, in both formats. The server refuses to save such a column: the apply sent it and failed with the server's `500`, which named the column by its position; the refusal now names it by its identifier. In the simplified format a quoted decimal counts as that number, as it does on the server: `"5000"` is refused and `"999"` passes, and anything else the server's check refuses, such as `"1000 chars"`, `""`, `"0x3E8"` or `true`, is refused too. A `textnumber` column's `min` and `max` are a numeric range and keep it, and a standalone `textinput` question keeps its 5000. An export of a Survey that still stores such a column writes the value, so it fails until the column is lowered. A YAML that declares no `questions` sends back the questions the Survey stores, so neither `validate` nor the dry run sees such a column there; the server's refusal then ends with what to do, and still exits `1`.
+- **A `min` or `max` the server refuses to save:** one that is not a number, on a simplified question or `+table` column of any type that sends them — a quoted decimal such as `"999"` or `"1e3"` still counts as that number; in both formats, a number past ±9007199254740991, or one written with more digits than the server keeps, such as `"1e-999"`; and a negative `min` on a `textinput` question or `+table` text column. ±9007199254740992 on a `textnumber` or `datetime` is the server's own limit there, which Surveys store as no limit: an update keeps a stored one, so its export still applies, while a create refuses it and `validate` warns of it.
+- **Malformed `options` and `property` filters:** `options: 'a,b'`, a `null` option, an option `value` that YAML reads as a number or a boolean, a non-string `label`, a `property` filter that is not a mapping, a `propertyType` that is neither a code nor `null`, and a `tree` or `creation` that is not a mapping, `null` included. `validate` stopped on them with a TypeError — exit `1`, and no JSON under `--dir --json` — and every apply exited `1`; under `--skip-semantic-validation`, `validate` passed them and the apply sent them without a word.
+- **A `listquestion` without `options`, a `property` question whose `filters` is missing or not a list, and a `person` question whose `personFilter` is missing, `null` or not a mapping**, on a `+table` column too. Under `--skip-semantic-validation`, `validate` passed them and every apply stopped on a TypeError, except on a `personFilter` written as a single value or a list, such as `personFilter: job`, which it sent as a filter that names no `allow`. That one now gets `personFilter must be a mapping with allow, as in personFilter: { allow: job }`. Without the flag, the verdict and the messages stay, but `--json` reports the refusal as `S3` instead of `S4`.
+- **An option without a `label`.** The apply sent it as a `null` the server refuses; `validate` now fails it with `label is required: the text the option shows, as in label: "Open"`.
+- **In the raw format, an exec `button` whose `type` is not `flat`, `stroked` or `default`, or whose `theme` is not `basic`, `basic-light`, `primary`, `accent`, `warn` or `white`** — the only values the server accepts, which the simplified format already required. The server refused any other value: the apply sent the Survey and exited `1`.
+
+On a `partial: true` Survey, the checks on `options`, `filters`, `personFilter` and option labels run on the merged Survey, in the apply and its dry run, once the stored one is read, so a refusal still comes before any write; `validate` checks the fragment alone, without them.
+
+**Refused now by the semantic checks**, which `--skip-semantic-validation` turns off:
+
+- **In the raw format, an `exec.filter.filter` whose JavaScript does not parse**, as the simplified format already refused, on a question and on a `+table` column. The server parses it when it saves a question, and refused the Survey. It stores a column's exec without parsing it, so the raw export of a Survey whose column holds such a filter is now refused until the filter parses or is removed; the simplified format only warns of it on a column.
+- **A `textinput` question or `+table` text column whose `max` is below 1, or whose `min` or `max` is a fraction, such as `10.5`; and a standalone `textinput` question whose `min` is above its `max`** — or above `5000`, the `max` the server applies, when `max` is left out or `null`. The server stores each, but then no answer holding text can be saved: the server or the webclient refuses it.
+
+**Refused now by the apply only:** reordering the saved columns of a stored `+table` that has 500 or more answers with data (see *Added*); `validate` does not check it. When the server itself refuses the reorder as it saves the Survey, the apply now reports the same refusal and exits `2`, where an earlier `cotctl` exited `1` with the raw error.
+
+**Warned of now** — a WARN under `validate --dir` and `--json`, where it was a PASS. No exit code changes:
+
+- **An `exec` stage `cotctl` does not know, such as `onplay`, or a key that a stage or the `onPlay` button does not take**, in both formats. The parse dropped it, and the code it held, without a word; it is now named with its path, such as `questions[identifier=campo].exec.onplay`, and with the name it meant when only its case differs. What the apply sends does not change, and `--skip-semantic-validation` skips the warning.
+- **A key that an entry of `filters[]`, a `personFilter` or an entry of `options[]` does not take**, such as `questions[identifier=equipo].filters[0].colour`. The warning says what the structure takes: `propertyType`, `subfilter`, `subfilterValue`, `tree` and `creation`; `allow` and `jobs`; `label` and `value`. Such a key vanished from the write. `--skip-semantic-validation` skips the warning.
+- **A `button` on an `exec` stage other than `onPlay`**, in the simplified format whatever it holds, and on a raw `exec.filter`. Both formats now give it the same warning: `"button" is ignored: the webclient shows a button only on exec.onPlay, not on exec.<stage>.` The raw format still sends such a button, except on `exec.filter`, and the simplified format sends none. `--skip-semantic-validation` skips the warning.
+- **The two new exec warnings** described in *Added*: a `validate` stage that writes a question its own context reads, and a list written to a `textnumber` question.
+
+**Accepted now:**
+
+- **A `property` filter with `propertyType: null`** passes `validate` and every apply with a warning, and the apply sends `value: null`, where `validate` exited `1` and every apply `2`. The backend accepts that `null`, the webclient's survey builder re-saves a stored one as is, and `surveys export` writes it back, so such an export now validates and re-applies as stored. A missing or empty `propertyType` still fails.
+- **An `onPlay` button themed `basic` or `basic-light`** is a PASS where it was a WARN: the webclient offers both. `white` keeps the warning.
+
+- **Who this affects:** anyone who applies Survey YAML — above all with `--skip-semantic-validation`, in the raw format, or from the export of a Survey that stores such values — and pipelines that fail on any WARN.
+- **What to do:**
+  - Lower a table text column's `max` to 1000 or less, or remove it — the simplified format then sends 1000 — and keep its `min` at 1000 or less. Where the YAML declares no `questions`, lower the column in the webclient's survey builder, or declare `questions`.
+  - Write `min` and `max` as plain numbers in range — on a `textinput`, whole numbers, a `min` of `0` or more and no higher than the `max`, and a `max` of `1` or more — or leave them out to take the default. A negative `min` on a `textinput` is refused by the schema, so no flag lets such an export through: correct it in the YAML before re-applying.
+  - Quote an option `value` or a `propertyType` code that YAML reads as a number or a boolean, such as `1` or `true`; give a `tree` or `creation` a mapping, or remove it; write `personFilter` as a mapping with its `allow`; give every option a `label`; and write the `options`, `filters` or `personFilter` the question's type requires.
+  - Fix a raw `exec.filter.filter` until it parses, or remove it. A raw export refused for a column's filter can be exported again in the simplified format, which only warns of it.
+  - In a pipeline that fails on any WARN, move a button under `exec.onPlay` or remove it, and fix or remove a misplaced key. One that fails only on FAIL now passes `propertyType: null`: check for it yourself if you relied on `validate` refusing it. Scripts that read the refusal of a missing `options`, `filters` or `personFilter` from `--json` find it under `S3`.
+
+#### Workflows: `isActive` on states, SLAs and state machines
+
+`isActive` on a state is no longer ignored, and an SLA now takes it too. Both are written apart from the update (see *Added*).
+
+- **A state's `isActive: false` deactivates it after the update.** The Workflow schema dropped the key without a word, so a YAML could carry `isActive: false` on a state and apply as if it did not. A state the YAML would create with `isActive: false` is refused with exit `2`.
+- **Deactivating a state still in use stops the apply before any write**, with exit `1`: a transition the YAML keeps, its state machine's `initialState`, an SLA that starts or ends in it, a public survey, or a Task in it. The message names each one. The transitions and the `initialState` the same YAML removes do not count. So a YAML that applied with `isActive: false` on such a state, the flag ignored, now stops.
+- **A deactivated state or SLA that the YAML names without `isActive` is refused** by every apply, `--dry-run` included, with exit `2` before any write, as a deactivated state machine already was. It used to be taken for a new one: the apply tried to create it again, the server refused the duplicate, and the apply exited `1` after the writes before it. A transition to a state that is deactivated and stays so is refused the same way.
+- **A deactivated state machine declared with `isActive: true` is reactivated** before its update, where the backend supports it; it used to be refused. Its refusal without `isActive` now points at `isActive: true`. A state machine's `isActive: false` now deactivates it after its states are written, on any backend, rather than before them.
+- **An SLA the YAML names under a state machine other than its own is refused**, with exit `2` before any write: an SLA cannot move to another state machine. It used to be taken for a new SLA, which the server refused for its duplicate `code`, with exit `1` after the writes before it.
+- **A Workflow whose TaskGroup is deactivated — the state `--rollback` leaves it in — is refused where the backend supports it**, with exit `2` before any write, unless its root declares `isActive: true`. Such a YAML never applied: it stopped on a `404`, with exit `1`.
+- **An older backend refuses the activations it cannot write**, before anything is sent, with exit `2`: activating or deactivating a state or an SLA, and reactivating a state machine. The message says what the server lacks. A state machine's deactivation and the TaskGroup's `isActive` are still written on any backend.
+- **An SLA's `description` is written on update.** On older backends, which still drop it, the apply says so.
+- **`--rollback` retires a new state that its new state machine still names together with that state machine**, where the backend supports it, instead of failing the step.
+
+- **Who this affects:** anyone whose Workflow YAML carries `isActive` on a state, or names a deactivated state, SLA or state machine; anyone who re-applies a Workflow `--rollback` left deactivated; and anyone on an older backend.
+- **What to do:**
+  - Remove `isActive: false` from every state that should stay active and from every state the YAML creates; keep it only on a stored state you mean to deactivate.
+  - Before deactivating a state in use, point the transitions and the `initialState` that name it at another state, edit the SLAs that start or end in it, and move or close its Tasks — or remove `isActive: false` to leave it active.
+  - For a deactivated state or SLA, declare `isActive: true` to reactivate it and write the YAML's changes, or `isActive: false` to leave it as stored: its changes are then listed and not sent. A deactivated state can also be left out of the YAML, and a new SLA needs another `code`.
+  - Point an SLA's `stateMachine` back at the state machine that holds it. To move it, create it under the new state machine with another `code`, and deactivate the old one with a document that keeps its `code` and `stateMachine` and declares `isActive: false`.
+  - Declare `isActive: true` at the Workflow root to reactivate a deactivated TaskGroup, and the Group, before its update. To keep a deactivated state machine deactivated, declare it `isActive: false` or leave it out of the YAML.
+  - On an older backend, leave `isActive` out of states and SLAs, or keep a state's at the value it already has, until the backend is updated.
+  - To keep an SLA's stored `description`, write it in the YAML as stored.
+
+#### Workflows and bots: more refusals before the first write
+
+- **An `initialState` that names none of its state machine's states is refused** by the dry run and the apply, as by `validate`, before any write. The apply skipped it without a word and exited `0`, leaving the initial state as it was — unset on a new state machine. When the state machine declares its `states`, `validate -f`, `validate --dir` and every apply fail it with `initialState "<code>" names none of the state machine's states: write one of its states[].property`, exit `1`. When it leaves `states` out, the dry run and the apply check it against the stored states, with exit `1`, and `validate` cannot see it. The apply of a `partial: true` Workflow exits `2` in both cases.
+- **A state that names a Property that does not exist, and a state machine's PropertyType code or asset Property that does not resolve, are refused before the prompt and before the first write**, with exit `1`, as the dry run refuses them — by `workflows apply`, `apply -f` and `apply --dir`. The apply used to write part of the Workflow first: on a Workflow it was creating, that was a partial apply, which exited `3` and, under `--rollback`, deactivated what it had created. Without `-y`, the apply no longer asks before refusing.
+- **A permission code no AccessRole grants**, in any of a Workflow's six permission lists, is refused as invalid input: exit `2`, in the `--dry-run` and in the apply, `-y` included, before anything is sent for the Workflow. The dry run refused it with exit `1`, and an apply under `-y` sent it as written, where it matched no user. A code an AccessRole of the same `apply --dir` grants still counts. When the permission catalog cannot be read, the dry run still stops with exit `1`, and the apply warns and goes on. `validate --remote` now fails such a code too, with exit `1`, under `-f` and `--dir`, where `-f` passed it and `--dir` only warned; its profile now has to read the AccessRoles' permission catalog.
+- **A bot whose `maxIterations` is above `10000`** — or above the value the bot already stores, when that one is higher — is refused by the dry run and the apply before anything is sent, with exit `2`. `10000` is what the webclient's bot builder saves; it keeps a higher stored value, and lowers it, but never raises it. This holds for every kind with a bot — Workflows, Routines, SLAs, Schedules and Bots — through each kind's own `apply` and `apply --dir`, and `apply -f` for a Workflow. `validate` warns of a value above `10000` on a Workflow's bots, and passes.
+- **Every refusal of a `partial: true` Workflow or PropertyType exits `2`**, instead of `1`, from `workflows apply`, `property-types apply`, `apply -f` and `apply --dir` — the code a `partial: true` Bot, Routine, SLA, Schedule or Survey already gets. That covers a Workflow whose `nameCode` or `id` is not stored, a PropertyType whose `code` is not stored, a value the schema rejects, a PropertyType that is not valid once merged with the stored one, a Workflow with `--legacy-replace-workflows`, and a state machine stored pointing at a PropertyType that no longer exists. Each was already refused before anything was written: only the code changes.
+- **A state machine one of whose states the apply writes reads `updated`**, as its dry run's `Would UPDATE` announced, even when its own document is not written; it read `unchanged`. That changes the result line of `workflows apply`, `apply -f` and `apply --dir`, the `action` of that line in `--json`, and the `updated` and `unchanged` counts of the `apply --dir` summary.
+
+- **Who this affects:** anyone who applies Workflows or bots, and scripts that read exit codes `0`, `1` and `3` there, or `"action": "unchanged"` on a state machine.
+- **What to do:**
+  - Name one of its states in `initialState`, or drop `initialState` to keep the stored one.
+  - Create the Property or the PropertyType first, or fix the code. Exit `1` now means nothing of the Workflow was written, so there is nothing to clean up.
+  - Write permission codes an AccessRole grants, or create that AccessRole first — in the directory, for `--dir`. A script that expected `1` from the dry run tests for `2`, or for any non-zero exit.
+  - Lower `maxIterations` to `10000` or less before the next apply. A bot that already stores a higher value can be applied with that value, or a lower one, as the exports write it.
+  - Match `2` where a script matched `1` for a `partial: true` refusal.
+  - To know whether anything of a state machine was written, read the lines of its states.
+
+#### `validate`: verdicts that change
+
+- **Under `validate --dir`, a PropertyType or a Property that the directory names and no file of it declares is a WARN, where it was a FAIL**: a Property's `propertyType`; a state machine's `propertyType`, `asset.propertyType`, `cardLabels` and `allowedExtensions`; a state's `property`; and an `initialState`. `apply --dir` looks each one up on the server, and applied the document while `validate --dir` exited `1`. With `--remote`, they are looked up on the server (see *Added*).
+- **`validate` fails a reference to a Property that an earlier document or file sets `isActive: false`**, as `apply` and its dry run refuse it: a `COTProperty` in a later document or file, and, under `--dir`, a JobTitle's `elements` wherever they sit. Offline it matches by `code`, under a node a PropertyType of the file or directory declares; with `--remote` it also reads a reference written as an `_id`, or under a node only the server holds. A reference that comes before the deactivation, in the apply's order, still passes.
+- **`validate --remote` checks a `partial: true` Workflow as the dry run does**, under `-f` and `--dir`: it looks up the stored Workflow the fragment edits and each Survey it names. A fragment whose Workflow is not stored, or that names a Survey the server does not have — with `--dir`, nor any file of the directory — fails with the dry run's own refusal and exit `1`, where it passed with a warning and exit `0`. The `Remote` section of `--dir` reads `a Survey fragment is not checked remotely` where it read `a fragment is not checked remotely`.
+- **The `validate --dir` checks that pair a Workflow's permission codes with the directory's AccessRoles now go by the codes each AccessRole grants, not by its name**, so they can pass where they warned and warn where they passed.
+- **`validate --workflow` no longer counts the `unique-<task id>` Properties** — the asset Property the platform creates for each Task, which no YAML declares and which takes the Task's name — against its checks that Property codes follow `{flow}_{entity}_{field}` and that Property display names are user-friendly. Each check says how many it skipped, and a flow whose only findings were those passes them.
+- **Under `validate --dir` and `--json`, a Workflow whose bots draw one of the two new bot warnings** — a `|` in a script `src`, a `maxIterations` above `10000` (see *Added*) — is a WARN where it was a PASS. No exit code changes.
+
+- **Who this affects:** pipelines that read the verdicts of `validate`, or count its warnings under `--json`.
+- **What to do:**
+  - A directory whose PropertyTypes or state Properties live on the server now passes `validate --dir`: add `--remote -c <profile>` to still fail one the company lacks. A script that read those under `summary.fail` finds them under `summary.warn`.
+  - Where a file or a directory deactivates a Property and names it later, or from a JobTitle, name an active Property, or leave that one active.
+  - For a `partial: true` Workflow that now fails, apply the full Workflow or the Survey first, or fix the code the fragment names. A script that matched `a fragment is not checked remotely` matches the new line.
+
+#### SLAs of inactive Workflows, and the `slas` commands
+
+- **The SLAs of an inactive Workflow are read.** `slas get` and `slas export` — by code alone or with `--state-machine` — and `slas list --state-machine` exit `0` with the SLA, where they exited `1` with `… reading the SLAs of an inactive Workflow is not supported yet`. When the Workflow's TaskGroup is deactivated too, the reads need a backend that lists what is under a deactivated TaskGroup, and a profile with `web-admin-read` or `web-admin-write`, named exactly — `admin-*-read` does not count.
+- **The SLAs of an inactive Workflow are written.** `slas apply` and `apply --dir`, `--dry-run` included, no longer refuse them with exit `2`. With only the Group inactive, as `cotctl workflows deactivate` leaves it, the SLA is created and updated as in an active Workflow. With the TaskGroup deactivated too, an existing SLA is updated, activated and deactivated, and a new one is refused before anything is sent, with exit `2`, since the server creates no SLA under a deactivated TaskGroup; so is an update the server cannot write there, such as a new order of `pb.stages`. Applying the Workflow with `isActive: true` first reactivates it, and also re-enables it for the Company's Users.
+- **`apply --dir --dry-run` previews an SLA of an inactive Workflow the same batch reactivates as the apply writes it:** one already stored reads `would-update` instead of `would-create`, and a `partial: true` document for it is previewed as that update and exits `0`, instead of `2`.
+- **`slas get <code>` and `slas export <code>` find the SLA by its code alone**, since an SLA code is unique per Company. Without `--state-machine` they look among the state machines of the Workflows, the active ones first — only those of the Workflow `--task-group` names, when it is given. They exited `1` with `required option '--state-machine <smCode>' not specified`.
+- **`slas list --task-group <wfNameCode>` lists only the SLAs of the Workflow it names.** Without `--state-machine` the option was ignored, and the command listed the SLAs of every active Workflow. A `--task-group` that names no active Workflow — an inactive one included — now lists none, and exits `0`.
+- **`slas list` and `slas apply`, an SLA under `apply --dir` included, exit `1` when a Workflow's state machines or SLAs answer 401, or the session has expired**, instead of passing over that Workflow: `slas list` exited `0` with what it could read, and `slas apply` said the state machine was not found, with exit `2`.
+
+- **Who this affects:** pipelines that relied on the refusal to leave an inactive Workflow's SLAs untouched, scripts that read the exit codes of the `slas` commands, and scripts that pass `--task-group` to `slas list`.
+- **What to do:** leave the SLA documents of an inactive Workflow out of what you apply, where they must stay untouched; `cotctl workflows get <nameCode>` says on its `Active:` line whether a Workflow is active. After an exit `1` for a 401, run `cotctl login` again and re-run the command. Drop `--task-group` from `slas list` to keep listing every active Workflow's SLAs.
+
+#### Workflows whose TaskGroup is deactivated are read
+
+`workflows get`, `workflows export` and `validate --workflow` read a Workflow whose TaskGroup is deactivated — the state `--rollback` leaves it in — and exit `0`, where they stopped with exit `1` and `Workflow "<code>" has no task group (…)`, which was not true. `workflows get` prints `Active:   No`, followed by `(its TaskGroup is deactivated)` when the Group itself is active. They read the active state machines and states; when the server cannot list them, they stop with `Workflow "<code>" is deactivated, and its state machines could not be read`, exit `1`, rather than export a Workflow with none.
+
+- **Who this affects:** scripts that read exit `1` from these commands as a deactivated TaskGroup.
+- **What to do:** read the `Active:` line of `workflows get` instead: `No (its TaskGroup is deactivated)` when only the TaskGroup is, and `No` when the Group is inactive too.
+
+#### Schedules
+
+- **A hook with `api: cotalker` takes a path, such as `/api/...`, and an absolute URL there is refused**, with exit `2`, by `schedules apply` and `apply --dir`, `--dry-run` included, before the Schedule is written — where they applied it and exited `0`. The scheduler calls a `cotalker` hook on the Cotalker API, with the credentials of the Schedule's user, at the path its `url` gives: older scheduler releases append the `url` to their own base address, so an absolute URL there was never called as written. The path starts with a single `/` and holds no `@`, `\`, whitespace or control character. Nothing else of the run is written either, unless `apply --dir` runs with `-y`, which skips its preview — so what it applied before reaching the Schedule stays applied — or with `--continue-on-error`, which goes on past it. The re-apply of a Schedule exported with such a hook is refused the same way, and a `partial: true` document that leaves `hooks` out keeps it, with a warning. A hook with `api: url` still takes an absolute URL.
+- **A path in a `cotalker` hook now applies**, where it was refused with exit `2` and `hooks[].url must be a valid URL`. It is the form the backend itself gives the hooks of an SLA's Schedules.
+- **Where the backend supports it, a stage is stored exactly as the YAML writes it**: a key a stage's `data` or `next` leaves out is removed, and a stage written where another one was stored keeps nothing of it. So a re-applied YAML can change what it used to leave as stored. Older backends keep both, except a left-out key whose name starts with `0` or ends in digits that are not all zeros, which they already removed.
+- **A profile without `admin-schedules-write` no longer updates Schedules where the backend enforces it.** `schedules apply` and `apply --dir` fail with exit `1`, naming the permission, and so does the `--dry-run` of such an update, which exited `0`; under `--json` its line reads `would-error` instead of `would-update`.
+- **New refusals where the backend supports it.** A YAML that would drop a required `data` entry the stored stage holds exits `2` before anything is written, `--dry-run` included. A code several Schedules share fails with exit `1` — several live Schedules hold it, or the server picks a Schedule other than the one `cotctl` read — where the apply updated the first one stored. A Schedule that changed since `cotctl` read it is not overwritten either, once an answer of the run has announced the check (see *Added*).
+
+Before and after, for a URL off the Cotalker API, and a path on it:
+
+```yaml
+hooks:
+  - api: cotalker
+    url: https://hooks.example.com/notify   # refused
+```
+
+```yaml
+hooks:
+  - api: url
+    url: https://hooks.example.com/notify
+  - api: cotalker
+    url: /api/tasks/<id>/sla/executed
+```
+
+- **Who this affects:** anyone who applies Schedules — above all with `cotalker` hooks, with older YAML re-applied, with profiles without `admin-schedules-write`, or with codes several Schedules share.
+- **What to do:**
+  - For a URL on `cotalker.com` or one of its subdomains, write its path — `/api/tasks/<id>/sla/executed` for `https://www.cotalker.com/api/tasks/<id>/sla/executed` — to call the endpoint on the Cotalker API with the Schedule user's credentials. For a URL on any host, set `api: url` to call it as written, without those credentials. The error names the path to write when it can read one.
+  - Before re-applying an older YAML, run it with `--dry-run --json`, whose line carries the operations the server would apply, or re-export the Schedule with `schedules export <code>` and make the change on that YAML, which holds every key the stored stages' `data` and `next` carry.
+  - Grant `admin-schedules-write` to the user of every profile that applies or dry-runs Schedule updates.
+  - For the exit `2`, write the entry the message names in the stage's `data`, as `schedules export <code>` writes it. For a repeated code, leave one Schedule with it: `schedules list --type all --all --code-prefix <code>` lists them, and `cotctl` has no command that renames or deletes a Schedule.
+
+#### Properties, PropertyTypes and JobTitles
+
+- **A `COTProperty` may name a Property an earlier document of the same file creates.** `properties apply -f`, `apply -f` and `apply --dir` send the `_id` that Property gets, and the dry run previews it, with the reference as `<id of <code>, created by this batch>` in the diff. They refused it with `Unknown COTProperty code(s) in schemaInstance` and exit `1`, while still writing the file's other Properties. A Property a later document creates is still refused, and so is one an earlier document creates with `isActive: false`, which the webclient cannot show.
+- **A reference to a Property that an earlier document deactivates is refused.** A `COTProperty` in a later document of the same file, by code or by `_id`, fails in the dry run as in the apply, with or without `-y`, with exit `1` (`would-error` under `--json`): the write sent it and stored a reference to an inactive Property, which the webclient cannot show. The documents before it are still written, the deactivation included. Under `apply --dir`, the dry run and the preview before the prompt also refuse a reference to a Property an earlier file creates or updates with `isActive: false` — a `COTProperty` with exit `1`, a JobTitle's `elements` with exit `2` — which they passed while the write refused it after writing the earlier files. So an `apply --dir` without `-y` and without `--continue-on-error` now stops at its preview and writes nothing. A reference that comes before the deactivation is still written.
+- **List bounds on a schema node.** `apply` and its dry run refuse, on a node they create, an `arrayMin` or `arrayMax` on a node without `isArray: true`, or an `arrayMax` of 1 or less: the dry run showed such a type as `Would CREATE` and exited `0`, and now exits `1`, while the apply refuses the document before sending anything and applies the PropertyTypes after it in the file. They refuse the same bounds on a stored node when an update changes them, whatever the backend; a bound written as stored still passes, so the export of a type stored with one still re-applies. `validate` warns of these bounds and passes, since it cannot tell a new node from a stored one. A bound that is not a whole number, or is negative, fails `validate` and every apply, with exit `1`, on any node, stored ones included: the backend saved it, and every Property of the type then failed validation. An `arrayMin` greater than its `arrayMax` gets a warning.
+- **A PropertyType, Property or JobTitle update may leave `display` out, and keeps the stored one**, in `validate`, the dry run and the apply alike. Every path refused it, sending nothing. `validate` now passes it with a warning, since it cannot tell a create from an update; a create without `display` is still refused, with the same exit code, and an empty `display` still is on every path.
+- **`property-types apply` refuses a pinned `id` the backend does not hold, naming it, and goes on with the other PropertyTypes of the file**, as `properties apply` does, with exit `1` as before: `PropertyType with id '<id>' was not found (the backend answered 404). Remove the id field to resolve by code, or fix the id.` It printed the server's raw `404` and stopped the file there.
+
+- **Who this affects:** anyone who applies Properties, PropertyTypes or JobTitles — above all files and directories that create, deactivate and reference Properties together, and list nodes.
+- **What to do:**
+  - Name an active Property, or drop `isActive: false` from the one the file or the directory deactivates.
+  - Give list bounds only to a node with `isArray: true`, with an `arrayMax` greater than 1, and write each bound as a whole number, 0 or more: an update stores the corrected value.
+  - Fix or remove a pinned `id` first when the file has to apply whole or not at all.
+  - A pipeline that relied on the refusal to catch a document without `display` now sees `validate` warn and the apply update the stored one.
+
+#### Users
+
+- **`users export` without an email leaves out the system Users** — bots and the users of ApiTokens, every User whose `system` is set — and says how many on stderr. `users export <email>` still exports one, system or not. An `extra` a User stores as an empty list is left out of its YAML, and the update of a re-apply keeps the stored one, where `users apply` refused the list and, with it, the whole file, with exit `2`.
+- **`users export -o` writes its file readable by its owner only (`0600`) on Linux and macOS**, and narrows a file it replaces to `0600` too: the file holds each exported User's email, name, phone and `extra`. A file another user owns is refused before anything is written to it.
+- **`users apply` no longer writes `name.displayName` when it creates a User, and a rename empties a stored one.** The webclient never writes it for a person, and shows a stored one over `names` and `lastName`, so a User created by `cotctl` and renamed in the webclient kept showing the name it was created with. An update that changes `names` or `lastName` of a User that holds a `displayName` sends it empty, and says so on stderr; one that renames nothing does not send it, so a User re-applied from a fresh `users export` reads `No changes`.
+
+- **Who this affects:** pipelines that export every User, readers of the export file other than its owner, and anything that reads `name.displayName`.
+- **What to do:** export a system User by its email, and read the count on stderr where you need to know how many were left out. Treat a missing `extra` as empty. Where another user or a group reads the export, run `chmod` on it afterwards, or read the export from stdout. Nothing to do for `displayName` unless something reads it: a User `cotctl` creates holds it empty, and one it renames loses it. The User of an ApiToken holds only a `displayName`, so renaming one with `cotctl` makes it show by `names`.
+
+#### Commands that ask need a terminal
+
+- **Every command that asks** — `apply -f`, `apply --dir` and every `<kind> apply`, every `<kind> deactivate`, `schedules activate` and `deactivate`, `routines test`, `profile delete`, `mcp install` and `remove`, `skills install` and `uninstall --all`, and `login` — **asks only when stdin, stdout and stderr are terminals and `CI` is unset, empty, or set to `0`, `false` or `no`.** Anywhere else — an agent's shell, a CI step, a script that pipes or redirects the output — a run that reaches a question sends nothing for what it would have asked about, exits `1` (`2` when the same apply already refused a document as invalid input), and names what goes on without a terminal. Before, it printed its question and waited forever with stdin open, and an apply or a `deactivate` exited `1` with no message with stdin closed.
+- **An answer piped into stdin (`echo y | cotctl …`) is no longer taken for one.** With stdin closed, `mcp install`, `skills install`, `routines test` and `profile delete` exited `0` having done nothing — or, for `skills install`, having installed the skills without the MCP connection — and now exit `1`; `skills install` then installs nothing.
+- **Two questions have no unattended answer** and fail the same way: a system JobTitle's code, when the apply empties its `accessRoles`, and a Bot's name, when `commands: []` replaces its commands in `bots apply`.
+- **A refusal that offers `-y` says to pass it only once a person has confirmed**, as in `Re-run with --dry-run to see what would change, and with -y to apply it once a person has confirmed it.` The `login` and `logs pull` refusals, which said `Re-run with --yes to …`, now end the same way.
+- **The automatic re-login asks for the password only when stdin and stderr are terminals.** With stderr redirected it stops at once, with exit `1`, naming `cotctl login`, where it waited for a password it asked where nobody saw the question.
+- **Ctrl-C at a confirmation exits `1`**, where it exited `0`: in `routines test`, `mcp install`, `mcp remove`, `skills install` and `skills uninstall`; and Ctrl-C or Ctrl-D at the late *Profile "…" was created while this login ran. Overwrite?* question of `login`, which now also names the ApiToken it leaves behind.
+
+- **Who this affects:** scripts, CI steps and agents that pipe an answer into `cotctl`, redirect its output during a run that asks, or read `0` after a Ctrl-C.
+- **What to do:** pass the flag the error names — `-y`, or `--dry-run` for an apply; `--indices` with `--scope` for `mcp install`; the name, `--scope` and `-y` for `mcp remove`; `--no-mcp` for `skills install`, whose MCP question `-y` does not answer, and for `skills uninstall --all`; `--token @<path>` or `--token -` for `login --no-browser` and `login --paste-token`. A run that redirects stderr and relied on the re-login runs `cotctl login` first. Update any match on the old refusal texts. Runs at a terminal, or with those flags, are unchanged.
+
+#### Smaller changes
+
+- **`cotctl login --subdomain ""` fails before any request**, with exit `1` and `--subdomain was given an empty or blank value`, and nothing is minted or saved. Where the company could not be read back, a blank subdomain with `--allow-unverified-company` used to save a working profile and exit `0`.
+- **`surveys get` exits `2` for an `-o` it cannot print**, before reading the Survey, where an `-o` other than `table`, `json` or `yaml` printed `undefined` and exited `0`. `--json` beside `-o table` or `-o yaml` exits `2` too.
+- **`schedules list -l` takes a positive integer**: any other value exits `2` before any request, with `--limit takes a positive integer, got "abc".`, where it was replaced by the default 100, or cut (`-l 10.5` read as 10). A `COTCTL_COMPANY_ID` that does not match the company of `COTCTL_TOKEN` exits `2` from `schedules list` too, instead of `1`.
+- **`surveys list -s` with a text of more than 100 characters, once trimmed, exits `1` before any request.** Against a backend without that cap, 0.17.0 sent it and exited `0`.
+- **A Routine update whose answer should list the changes it made, and does not, is refused**: nothing else is sent for that Routine, and the apply exits `1`. 0.16.0 and 0.17.0 printed a warning and went on.
+- **An update that gets a not-found page that is not JSON — as during a deployment or a rollback of the server —** after an earlier update of the same type of entity in the run was answered, now stops with an error, writes nothing, and exits `1`, saying to re-run; so does the activation or deactivation of a TaskGroup, a state machine, a state or an SLA. Before, that update and every later one of the same type in the run took a path without the server's version and stored-element checks, and the apply exited `0`. A `--dry-run` stops the same way.
+
+- **Who this affects:** scripts that read the exit codes of these commands.
+- **What to do:** pass the subdomain of the company the profile is for; pass `-o table`, `-o json`, `-o yaml` or `--json` to `surveys get`; pass a positive integer to `schedules list -l`, or leave it out for 100; shorten a `surveys list -s` text to 100 characters. After a refused Routine update, read the stored Routine back with `routines get <code>` before re-running. After a stop during a deployment, re-run the command once the server answers again.
+
+#### Exit codes
+
+These cases change:
+
+| Command | Case | Was | Now |
+|---|---|---|---|
+| `apply`, `surveys apply`, `--dry-run` included | A run on 0.16.0 or 0.17.0 that the advisory `COTCTL-2026-002` stops, unless updated at the prompt or named in `COTCTL_ACCEPT_ADVISORY` | The command ran | `5`, not run; `1` for a Ctrl-C at the offer to update |
+| `validate`, `surveys apply`, `apply -f`, `apply --dir` | A `+table` text column whose `min` or `max` is above 1000; a `min` or `max` the server refuses to save; a malformed `options` or `property` filter; a missing `options`, `filters` or `personFilter`; an option without `label`; in the raw format, an exec button `type` or `theme` the server refuses | `validate` passed them or crashed; the apply exited `1`, or sent some under `--skip-semantic-validation` | `1` from `validate`; `2` from every apply, `--dry-run` included, before anything is sent |
+| `validate`, `surveys apply`, `apply -f`, `apply --dir` | A `textinput` `max` below 1, or a fractional `min` or `max`; a standalone `textinput` whose `min` is above its `max`; a raw `exec.filter.filter` that does not parse | `0`, or the server refused the Survey | `1` from `validate`; `2` from every apply |
+| `surveys apply`, `apply -f`, `apply --dir` | `max: null` on a simplified `survey` question, on a create or over a stored `max` that is not `null` | `0`, sent as `1` | `2` |
+| `surveys apply`, `apply -f`, `apply --dir` | A reorder of a stored `+table`'s saved columns, refused for its answers with data | `1`, with the server's raw error | `2` |
+| `surveys apply`, `apply -f`, `apply --dir` | A Survey YAML with `partial: true` | `2`, nothing sent | Applied as a fragment |
+| `surveys apply`, `apply -f`, `apply --dir` | A question removed and listed again, or a stored question no Survey lists, where the server merges the update | `2` | `0`, relinked or adopted |
+| `validate --remote` | A Survey that lists again a question it removed | `1` | `0`, with a warning |
+| `validate`, `surveys apply`, `apply -f`, `apply --dir` | A `property` filter with `propertyType: null` | `1` from `validate`; `2` from every apply | `0`, with a warning |
+| `surveys apply`, `apply -f`, `apply --dir` | A raw `+table` `textnumber` column without `subtype` | `2` | `0` |
+| `workflows apply`, `apply -f`, `apply --dir` | A state naming a Property that does not exist; a PropertyType or asset Property that does not resolve | `3` on a Workflow it was creating, after writing part of it | `1`, nothing written |
+| `validate`, every Workflow apply, `--dry-run` included | An `initialState` that names none of its state machine's states | `0`, the `initialState` ignored | `1`; `2` from the apply of a `partial: true` Workflow |
+| Workflow `--dry-run`; the apply under `-y` | A permission code no AccessRole grants | `1` from the dry run; `0` under `-y`, sent as written | `2`, nothing sent |
+| `validate -f --remote`, `validate --dir --remote` | A permission code no AccessRole grants | `0` (`--dir` warned) | `1` |
+| Every apply of a kind with bots, `--dry-run` included | A `maxIterations` above `10000`, or above the stored value when that one is higher | `0` | `2` |
+| `workflows apply`, `property-types apply`, `apply -f`, `apply --dir` | A refusal of a `partial: true` Workflow or PropertyType | `1` | `2` |
+| Every Workflow and SLA apply, `--dry-run` included | A deactivated state or SLA named without `isActive`; an SLA named under another state machine | `1`, after the writes before it | `2`, before any write |
+| Every Workflow and SLA apply | `isActive: false` on a state the YAML creates; on an older backend, a change of a state's `isActive` | `0`, the flag ignored | `2` |
+| Every Workflow apply | Deactivating a state still in use | `0`, the flag ignored | `1`, before any write |
+| Every Workflow apply, where the backend supports it | A Workflow whose TaskGroup is deactivated, without `isActive: true` at its root | `1`, on a `404` | `2`, before any write |
+| `workflows get`, `workflows export`, `validate --workflow` | A Workflow whose TaskGroup is deactivated | `1` | `0` |
+| `slas get`, `slas export`, `slas list --state-machine` | An SLA of an inactive Workflow | `1` | `0` |
+| `slas get <code>`, `slas export <code>` | No `--state-machine` | `1`, the option was required | `0` with the SLA; `1` when none has the code |
+| `slas apply`, `apply --dir`, `--dry-run` included | An SLA of an inactive Workflow | `2` | `0`; `2` for a new SLA under a deactivated TaskGroup |
+| `slas list`, `slas apply` | A 401, or an expired session, on a Workflow's state machines or SLAs | `0` from `slas list`; `2` from `slas apply` | `1` |
+| `schedules apply`, `apply --dir`, `--dry-run` included | A `cotalker` hook whose `url` is an absolute URL | `0` | `2` |
+| `schedules apply`, `apply --dir`, `--dry-run` included | A `cotalker` hook whose `url` is a path | `2` | `0` |
+| `schedules apply --dry-run`, `apply --dir --dry-run` | An update by a profile without `admin-schedules-write`, where the backend enforces it | `0` | `1` |
+| `schedules apply`, `apply --dir`, where the backend supports it | A code several Schedules share | `0`, the first one stored updated | `1` |
+| `properties apply -f`, `apply -f`, `apply --dir` | A `COTProperty` naming a Property an earlier document of the file creates | `1` | `0` |
+| `properties apply -f`, `apply -f`, `apply --dir`, `--dry-run` included | A `COTProperty` naming a Property an earlier document of the file deactivates | `0`, stored | `1` |
+| `apply --dir --dry-run`, and the preview of `apply --dir` | A reference to a Property an earlier file creates or updates with `isActive: false` | `0` | `1` for a `COTProperty`; `2` for a JobTitle's `elements` |
+| PropertyType `--dry-run` | A list bound a backend that enforces the rule refuses, on a node the write creates or whose bound it changes | `0` | `1`, nothing sent |
+| `validate`, every PropertyType apply | A list bound that is not a whole number, or is negative | `0` | `1` |
+| `validate`, every PropertyType, Property and JobTitle apply | An update without `display` | `1`; `2` for a JobTitle | `0`; `validate` warns |
+| `validate --dir` | A PropertyType or Property the directory names and does not declare | `1` | `0`, with a warning |
+| `validate -f`, `validate --dir` | A reference to a Property an earlier document or file sets `isActive: false` | `0` | `1` |
+| `validate -f --remote`, `validate --dir --remote` | A `partial: true` Workflow whose Workflow is not stored, or that names a Survey the server does not have | `0`, with a warning | `1` |
+| `users apply` | A fresh `users export` of a User that stores `extra` as an empty list, re-applied | `2` | `0` |
+| Every command that asks | No terminal, and a question reached | Waited for an answer; `1` with no message, for an apply or a `deactivate` with stdin closed | `1`; `2` when the same apply already refused a document as invalid input |
+| `mcp install`, `skills install`, `routines test`, `profile delete` | stdin closed | `0`, nothing done | `1` |
+| `routines test`, `mcp install`, `mcp remove`, `skills install`, `skills uninstall` | Ctrl-C at a prompt | `0` | `1` |
+| `login` | Ctrl-C or Ctrl-D at the late *Overwrite?* question | `0` | `1` |
+| `login` | `--subdomain ""` | `0` with `--allow-unverified-company`, where the company could not be read back | `1`, nothing saved |
+| `surveys get` | An `-o` other than `table`, `json` or `yaml`; `--json` with `-o table` or `-o yaml` | `0` | `2` |
+| `schedules list` | An `-l` that is not a positive integer | `0` | `2` |
+| `schedules list` | `COTCTL_COMPANY_ID` does not match the company of `COTCTL_TOKEN` | `1` | `2` |
+| `surveys list -s` | A text over 100 characters, against a backend without that cap | `0` | `1` |
+| `routines apply`, `apply --dir` | A Routine update answered without its list of changes, where the backend reports one | `0`, with a warning | `1` |
+| Every apply, `--dry-run` included | A non-JSON not-found page, as during a server deployment, after an earlier update of the same type was answered | `0` | `1`, nothing written |
+
+- **Who this affects:** any script or pipeline that branches on `$?`.
+- **What to do:** re-check each row your scripts rely on.
+
+### Added
+
+- **Survey `tags`, the free labels the server stores on a Survey.** Up to 20 distinct tags, of 2 to 50 characters each.
+
+  ```yaml
+  tags:
+    - coleccion_1
+    - ventas
+  ```
+
+  - **The server stores every tag in snake_case ASCII** — lowercase, without accents, its words joined by `_` — and `cotctl` applies the same rule: `Ventas 2024` is stored as `ventas_2024`, `Colección` as `coleccion`, and `ControlDeCalidad` as `control_de_calidad`. Two tags stored in the same form are one tag, kept once. `validate`, the dry run and the apply accept a tag written in another form and warn of it, naming the form that will be stored.
+  - **A list the server would refuse fails before anything is sent**, with exit `2` from `surveys apply` and `apply`, and `1` from `validate`: a tag with fewer than 2 letters a-z or digits once normalized, one longer than 50 characters once normalized or than 200 as written, more than 20 distinct tags, more than 100 entries, or a tag stored as `trigger` or `start_form`, which the server computes from the Workflows that use the Survey.
+  - **An update that leaves `tags` out keeps the stored ones, and `tags: []` clears them**, with `--legacy-replace` too. The dry run shows `tags: []` over stored tags as a `deleted` entry, and reads `no-op` when the declared list is the one stored. `surveys export` writes `tags` when the Survey stores some.
+  - **`surveys list --tags <tag>` lists the Surveys that carry a tag**, sending each value in the form the server stores. Repeat the flag for several tags: a Survey with any of them is listed. A space or a comma inside one value separates the words of one tag — `--tags a,b` looks for `a_b`. `--tags` beside `--code` is refused, and `--json` carries each Survey's `tags`.
+
+    ```bash
+    cotctl surveys list --tags "Ventas 2024" --tags control_de_calidad
+    ```
+
+  - **It needs a backend that stores Survey tags.** An older one drops the field without an error: the apply reports the update and stores no tags, and its dry run keeps showing `+ tags`. `surveys list --tags` does not print an unfiltered answer as a match: when the server answers with a Survey that carries no `tags`, it prints nothing and exits `1`.
+  - **Only the stored tags are read and written.** `surveys get`, `surveys list --json` and `surveys export` carry the stored `tags` alone, never `trigger` or `start_form`; `surveys list --tags trigger` still lists the Surveys the server resolves for it.
+- **Where the backend supports it, the server merges a Survey update over the stored Survey**; otherwise the update writes the whole Survey, as before. *Breaking changes* lists what changes for an existing YAML.
+  - **Such an update carries what differs**, and keeps what a whole-Survey write loses: `createdAt`, the stored `representation`, `propagateSql` and `etls`, a root key `cotctl` does not model, and a question's `saveOnChange` or stored `label`. `onlyChannelCreation` and `responders` are stored that way, so a value the YAML declares is sent. A `representation` the YAML changes is not applied by a merged update, which keeps the stored one, and a warning says so.
+  - **A `+table` question's `columns` pair by `identifier`.** A stored field a column no longer carries, such as a column's `group`, is sent so that the server erases it, as a whole-Survey write does. An update that reorders the columns, adds one between two, or holds a column without an identifier or two with the same one writes the whole Survey instead, with a warning that says why. `--dry-run` lists each change to a table's columns by identifier — such as `questions[identifier="…"].columns[identifier="…"].help` — however the update is sent.
+  - **`--dry-run` asks the server to validate a merged update**, and shows `cotctl`'s own preview of one that writes the whole Survey, of one by a profile without write permission, or of one that names a child Survey the same run creates. A question the server announces it removes, and that `cotctl` did not predict, is a warning `-q` does not silence and, in a dry run, a `danger` finding, so `surveys apply --dry-run --fail-on-destructive` exits `2` on it; a real apply reports it in `destructiveChanges` too.
+  - **`surveys apply --json`, `apply -f --json` and `apply --dir --json` carry what the server reported:** `ops`, the changes it made — empty when nothing was saved — and `warnings` and `effects` when it returned any, plus the `code` and `data` of an error it answers. An error, or an answer without an `ops` list, is not retried as a whole-Survey write: nothing else is sent for that Survey, and the apply exits `1`.
+  - `apply` warns when a raw YAML sets a question's `label` or `saveOnChange` that a create, or an update that writes the whole Survey, does not store, naming up to five questions per field (`-q` drops it). The next merged update stores both.
+- **Reordering a stored table's saved columns: what it costs, and where it stops.** No answer is lost, but after a reorder the next edit of each answer with data in the table stores a full copy of the table in its history, and that copy is never deleted. When an update moves the saved columns of a stored `+table`, `surveys apply`, `apply -f` and `apply --dir` ask the server how many answers have data in it.
+  - **Below the server's limit**, they print a `warning` finding with the count and how much the copies can add up to. `--fail-on-destructive` lets it through, `-q` keeps it, and under `--json` it is a `destructiveChanges` entry.
+  - **From 500 answers with data**, the limit the server reports, they refuse the Survey before anything is sent, `--dry-run` included, with exit `2`: `This table has 500 or more answers with data, so its saved columns can no longer be reordered.`
+  - Adding or removing a column is not a reorder, a table without answers with data draws nothing, and `--skip-remote-validation` does not skip the count. `apply --dir` without `-y` announces the cost once, as its preview counted it.
+  - **A server without the count has no limit either**: the reorder is applied, with a warning that the cost could not be checked. A count that fails warns the same way, naming the failure, and refuses nothing.
+- **Where the backend supports it, the server reports the changes of Schedule, Workflow, SLA, JobTitle, PropertyType and User updates**, as it already did for Routines — for a Workflow, its Group, TaskGroup, state machines and states. A Workflow, an SLA, a JobTitle, a PropertyType or a User ends up the same on any backend; a Schedule does not (see *Breaking changes*).
+  - **`--dry-run` asks the server to validate the update**, and shows `cotctl`'s own preview where the backend does not support it, for a profile without write permission, and for an update that names what the same apply creates. The exception is a Schedule update by a profile without `admin-schedules-write`, whose dry run gets, where the backend enforces it, the refusal its write would get. `apply --dir` without `-y`, and `schedules apply` without `-y`, preview this way before their prompt, so there an update reaches the server twice.
+  - **`--json` carries the server's answer**: the `ops` it reported and, for a failure, the `code` and `data` of its error; for Routines, Workflows, SLAs, JobTitles, PropertyTypes and Users, also its `warnings` and `effects`. `slas apply --json`, `users apply --json`, `jobtitles apply --json` and `property-types apply --json` now print one JSON object per result on stdout. A password the YAML writes shows as `[REDACTED]` in a User's `ops`.
+  - **The server's side effects are announced** once, as a warning `-q` does not silence and as a `warning` entry of `destructiveChanges` under `--json`, which never changes an exit code: a TaskGroup losing task permissions, with the number of Tasks it recomputes; an SLA's cancelled Schedules; how many TaskGroups' schema a PropertyType's `schemaNodes` overwrite; and how many Tasks and TaskGroups removing a User's AccessRoles may unsubscribe the user from. A field the server does not store prints a warning with its YAML name.
+  - **An error the server answers is not retried another way**, and an answer without its list of changes is refused: nothing else is sent for that entity, and the apply exits `1`.
+  - **What is paired by key.** A state's transitions pair by `target`, a PropertyType's `schemaNodes` by `key`, and a User's companies by `companyId`: every other company of the User stays as it is, and the hierarchy write never adds or removes a company membership. Where the backend supports it, stored nodes that repeat a `key` or lack one stop a PropertyType update, naming the stored node and how to fix it.
+  - **Schedules.** A stage's `data` and `next` are stored exactly as sent (see *Breaking changes*). `partial: true` removes a key a named stage writes as `null`, and empties a `data` or `next` written as `{}`; on older backends such a document is still refused before anything is written. An update the server answers with no operation reads `unchanged` (`no-op` in a dry run), and a cron is relaunched only after an update that wrote the Schedule. Where several Schedules share a code, the server updates the one that is not cancelled.
+  - **The exceptions:** a YAML that reorders an SLA's `pb.stages` or a state's `next`, or lists a `target` twice, is written as on older backends, with a warning: the result carries no `ops` for it, the write is not checked against the entity `cotctl` read, and `--dry-run` shows `cotctl`'s own preview.
+- **Updates check the version `cotctl` read, where the backend supports it**: Routine, Schedule, Survey, JobTitle, PropertyType and User updates, and those of a Workflow's Group, TaskGroup, state machines, states and SLAs. Once an answer of the run has announced the check, each write carries the version of the entity as the read before the prompt showed it, so a change another client made since — a question edited in the webclient while the prompt was open, say — saves nothing: the update is not retried another way, and the message asks to re-run the command. `apply --dir -y` checks each write against the entity it read itself.
+  - An update sent before any answer of the run announced the check is not checked — such as the first of `apply --dir -y`, of `slas apply`, of a `jobtitles`, `property-types` or `users apply` whose prompt asked the server nothing, or of a run under `-y` for a Workflow or a Survey — nor is one whose YAML reorders a list the server pairs by key, or one that writes the whole Survey. Against a backend without the check, the later of two concurrent writes wins, as before.
+  - When a Routine write carried the version and the answer says the server did not check it — a deployment without the check, one mid-deploy or one after a rollback — the update stands, with a warning `-q` does not silence that a change made since may have been overwritten.
+- **`isActive` on a state and on an SLA**, and on a state machine as before, is written apart from the update. `false` deactivates the entity after its update — a state after every state of its state machine and its initial state are written — and `true` reactivates a deactivated one before it. Deactivating an SLA cancels its live Schedules, announced with how many, and re-applying a deactivated SLA with `isActive: false` finishes a cancellation cut short. Root `isActive: true` also reactivates the Workflow's TaskGroup when `--rollback` left it deactivated. Each such call ends its line with ` + activate` or ` + deactivate`, and is the result's `statusCall` in `--json`.
+- **`slas list --all`, `slas get` and `slas export` find a deactivated SLA** where the server lists them, and the export writes it with `isActive: false`, so its YAML applies again.
+- **A read, a dry run and the session refresh that get no response are sent again**, up to twice, after a short wait, with a line on stderr naming the request and the cause before each retry. That includes the log reads of `cotctl logs`. Nothing else that writes is sent again, since one that reached the server would be applied twice.
+- **Two new warnings on a Survey's exec scripts**, in `validate`, `surveys apply` and `apply`, the dry run included:
+  - **An `exec.validate` that writes a question its own context reads.** When the context lists `responses#<id>` and the `src` returns `SET_RESPONSES` with `target: '<id>'`, the webclient runs that validate again each time `<id>` changes, and cuts the cycle (`Cyclic survey change cascade cut`): the value written may never reach the question. Only a command written as one object literal with a string `target` is read; a target the script computes, and a cycle through another question, are not seen. A `+table` column is not checked.
+  - **A list written to a `textnumber` question**: `SET_RESPONSES` with `value: [42]` on a `textnumber` writes nothing in the webclient, while `value: 42` does. On a question or a `+table` column, in both formats.
+- **A `|` in the `data.src` of a `CCJS` or `ESMCode` stage draws a warning.** On COTLang v2, the default engine, the bot engine splits the `src` on `|`, so a `||` empties it and the stage fails with `"src" is required`. `validate` warns of it on a Workflow's bots, and the dry run and the apply of Workflows, Routines, SLAs, Schedules and Bots warn of it too. A bot on COTLang v3 (`version: "v3"` or `"3"`), which leaves the `src` as written, is not warned of.
+- **`validate --workflow` runs two new checks**, both warnings:
+  - **The Workflow's bot User can write Properties.** When a `JPProperty` or `PBUpdateProperty` stage of the Workflow's own bots writes Properties, the bot User must hold `admin-properties-write`, or a permission that grants it, through its AccessRoles or its JobTitle's, or those stages get a 403 when they run. The warning names the stages, the bot User's email, and the `users export` and `users apply` that grant it. It does not check a `PBCreateProperty` stage, a script or `NWRequest` stage that writes a Property through the API, the bots of the Workflow's SLAs, or a Routine a `PBScript` stage invokes; and only `validate --workflow` runs it.
+  - **A list `file` field stored with `arrayMax: null`**, in the asset's PropertyType or one in a state machine's `allowedExtensions`: the webclient's Task detail reads it as a limit already reached and hides the upload button. Set a maximum with `property-types apply`.
+
+  `validate --workflow --json` counts two more checks in `summary`.
+- **`validate --remote` looks up more on the server:**
+  - with `--dir`, each PropertyType a Property or a Workflow names, and each Property a Workflow's states or `initialState` name, that the directory does not declare — one the server lacks, active or not, fails, naming its file and where it sits;
+  - with `-f` or `--dir`, a `COTProperty` that names a Property an earlier document sets `isActive: false`, read with what only the server knows;
+  - with `-f` or `--dir`, each code of a Workflow's permission lists that no AccessRole grants (see *Breaking changes*).
+- **`apply --dir --dry-run` says what a Routine update changes**, as `routines apply --dry-run` does: its text prints the fields under the Routine's line, and so does the preview of `apply --dir` without `-y`. Its `--json` lines carry the same `diff` field the other kinds carry.
+- **`surveys get --json`** prints the same JSON as `-o json`, with the flag `workflows get` and `schedules get` take. `-o` stays.
+
+  ```bash
+  cotctl surveys get <code> --json
+  ```
+
+- **`cotctl skills uninstall --no-mcp` keeps the MCP configuration without asking.** `skills uninstall --all` asks whether to remove the Cotalker RAG MCP configuration too; `--no-mcp`, the flag `skills install` already takes, keeps it and skips the question, so the command also runs without a terminal.
+
+  ```bash
+  cotctl skills uninstall --all --no-mcp
+  ```
+
+- **`logs pull --json` tells a `stage:<key>` the log does not have from a stage of the log that never ran.** The manifest gains `unknownStages`: by log id, only the logs asked for a key that is not one of their stages, each key bare (`"send"`).
+- **`property-types export` warns on stderr about an `arrayMax` stored as `null` on a list of files**, once per type, naming its nodes: the webclient reads that `null` as a limit already reached, hiding the list's upload button. Writing a whole number greater than 1 as the node's `arrayMax` replaces it. The YAML is unchanged.
+
+### Changed
+
+- **Where the backend supports it, an update the server refuses says what to do.** A refusal for the update's size names the limit and the measured size, and suggests splitting the change across several applies; one for its content type says that something between `cotctl` and the API, such as a proxy, changed the request; one for a key name says where the key sits in the YAML, so it can be renamed. An update the server refuses with an error code prints that code and the server's message in the text output too, with what it refers to, where it printed a generic `Not found (HTTP 404)`. The error printed when the server versions a Survey in a way this `cotctl` does not send now says that a re-run fails the same way until the server is updated, and that the change can meanwhile be made in the webclient's Survey editor. Exit codes and the `--json` shape do not change.
+- **`surveys list -s` sends the text as written.** It used to drop every character outside letters, digits, `_`, `-`, `.`, `*` and spaces — accents included — so `-s "Revisión"` looked for `Revisin` and found nothing. The server now matches a name that starts with the text, ignoring case and accents, or a tag that starts with its stored snake_case form. A text made only of spaces lists nothing instead of every Survey, with a warning on stderr. It needs a backend whose search takes any character: an older one answers a text with a character such as `(` or `/` with an error.
+- **Finding a Survey by `code` works on either backend.** `surveys get`, `surveys list --code`, `validate --remote` and the apply of a Survey or a Workflow search for the code first, and list the Surveys instead when an older backend refuses that search, as it does a code with an accent, `(`, `)` or `/`.
+- **A dry run under `--skip-remote-validation` says which checks it skipped**, once, in a warning on stderr that `-q` silences, and that the apply still refuses a sub-Survey or an AccessRole name it cannot find, with exit `2`. The verdict does not change: the dry run still says `Would CREATE` for such a Survey.
+- **`properties deactivate` marks an inactive Property among the dependencies that block it**, with `(inactive)` at the end of its line, and says that the Property still names the one being deactivated. It still refuses, with exit `1`, as the webclient's deactivate dialog does.
+- **A PropertyType update that writes `schemaNodes: []` over stored nodes warns**, in the dry run and the apply: `[]` removes no node, since an update keeps every stored node the YAML leaves out. The warning says to retire a node by declaring it with `isActive: false` and `isHidden: true`, since the webclient's task table still shows a node that is inactive but not hidden. Nothing new is refused.
+
+### Fixed
+
+- **A `cotctl login` that the company check refuses, or that you cancel, no longer leaves an ApiToken behind.** The browser and `--no-browser` flows minted the token first and compared its company with `--subdomain` afterwards, so a company mismatch, an `n` to *Save the profile with an unverified company label?*, or a run with no terminal to ask on left an active token that no profile referenced — and could already have deactivated a token an existing profile may still hold. Both flows now read the company back before any ApiToken is looked up, deactivated or created.
+- **`workflows list` lists every active Workflow.** It asked for a single page of 200 Groups, which counts every Group of the Company, channels included, so a Company whose Workflows fell past the first 200 Groups lost them. It now reads every page. `workflows list --all` now lists the inactive Workflows, which it left out, and `workflows list` counts the state machines of a Workflow whose TaskGroup is deactivated, which read as `0`. The `slas` commands also find a state machine on a server that refuses 100 Groups per page.
+- **`workflows export` leaves the root `isActive` out when the Group is active and its TaskGroup deactivated**, and says so on stderr: `true` would reactivate the TaskGroup when the export is applied, and `false` would deactivate the Group. Where the backend supports it, applying that export as is is refused before any write, with exit `2`, until `isActive: true` is added at its root.
+- **`slas list` without `--state-machine` warns on stderr about a Workflow whose state machines, or a state machine whose SLAs, could not be read**, naming each with its error, instead of leaving it out of the list without a word; it still exits `0`. The not-found error of `slas get`, `slas export`, `slas list --state-machine` and `slas apply` also names a Workflow whose state machines could not be read, since the state machine may be there.
+- **A create the server refuses says why.** A create of an AccessRole, a PropertyType, a Property, a JobTitle, a User, a Routine or a Workflow's Group reached the terminal as `API Error 400: Bad request` alone; the first line of the error now carries the server's reason, such as `"code" is required`.
+- **A request that gets no response says which one, and why.** `Error: fetch failed` now reads `Network error: <METHOD> <url> got no response (<cause>)`, the cause carrying the system code — `ECONNREFUSED`, `ECONNRESET`, `ENOTFOUND` — and the error of a write adds that it may or may not have been applied. A session refresh that gets no response is reported as that network error, instead of asking for a new login.
+- **Five messages carry one line of the server's error**, such as `API Error 500: Internal Server Error`, where they carried all of it — an HTML error page included — in the middle of a sentence or of a list of errors.
+- **A run without a profile names `$COTCTL_TOKEN`**, the credentials it used, where it printed `undefined`: in the `Profile:` line of `validate --workflow` and of the preview of `apply --dir`, and in its prompt.
+- **`surveys export --extract-scripts` without `-o` writes only the YAML to stdout**, so `> survey.yaml` no longer starts with the `Scripts extracted to …` line, which goes to stderr.
+- **`routines test --dry-run` prints only the payload on stdout, so `| jq` reads it.** The warning about real side effects and the lines around the payload go to stderr.
+- **The text dry run of `routines apply` names each field an update changes**, under its `Would UPDATE` line, as the YAML names it — `~ body.stages[key="s1"].data.data.limit: 10 → 20`.
+- **The dry run reads better.** It names the key that changes in a map too long to show inline, such as a slot of `cardLabels` or a node of a Property's `schemaInstance`, where it printed `{2 keys} → {2 keys}`; shows two values it would shorten alike where they first differ; counts in the compact diff's `...N more` the entries it hides, not its lines; and names the states of a transition by their code, `next[target="po_done"].canChange`, where it printed their `_id`s. The `diff` of `--json` does not change, except that it also names transition targets by their code.
+- **The errors of a state's, a state machine's and a Workflow TaskGroup's update name them by their codes** — `State {"stateMachine":"sm_po","property":"po_draft"}`, `StateMachine {"taskGroup":"po_flow","code":"sm_po"}`, `TaskGroup {"group":"po_flow"}` — where they named them by `_id`. The `data` of `serverError` in `--json` stays as the server sent it.
+- **Control characters reach the terminal escaped in more messages** — a line break as `\u000a`, an ESC as `\u001b` — in `validate`'s cross-reference and remote checks, the line each document gets from every apply, the `slas` commands' errors, and the header and details of `validate --workflow`. A line break could forge a line of its own, such as a `✓ PASS`, and an ESC sequence recoloured the lines after it.
+- **Seven commands `cotctl` suggests copy as printed into a POSIX shell, such as bash or zsh**: each value is quoted where that shell would read it otherwise — `'qa prod'`, where they printed `qa prod`. Windows `cmd.exe` reads those quotes as part of the value.
+- **`--legacy-replace-workflows` no longer says it wipes every field the YAML leaves out.** Its `--help`, its warning on stderr and its refusal of a `partial: true` Workflow now say what it writes: a field the YAML leaves out that a create fills in is sent with that default instead of the stored value — permission lists, bots, survey triggers, card labels and `requiredSurvey` come out empty, among others — while the other fields it leaves out are kept, and so is every state machine and state. What the flag writes is unchanged.
+- **The `validate --workflow` check on a StartForm's Manager permissions says which field it reads and what it expects**: a failing form holds none of the Manager role's permissions with the Workflow's prefix in `permissionsV2`. It said `missing Manager permissions`, so a form naming the Manager AccessRole in `permissions`, which the check does not read, failed with no hint.
+- **A data-loss advisory that names a kind's own apply command, such as `workflows apply`, stops `apply` too**, with `-f` or `--dir`, since the check runs before the YAML is read. `COTCTL-2026-001` names both, so nothing changes for it.
+
+### Docs
+
+- **The skills embedded in the CLI describe 0.18.0.** They describe an update by what it keeps, refuses and shows, and say where that depends on the backend; `cotctl-apply` lists the error codes the server answers an update with, each with what it means and what to do. They also correct earlier guidance: the server stores no visibility flag for a PropertyType, so an update that writes `hidden: true` without a `viewPermissions` list hides the type; a Workflow's `cardLabels` are the webclient's Tags 1 to 5, and each slot holds a PropertyType code; a list of files stored with `arrayMax: null` hides the upload button; on COTLang v2 the `src` of a `CCJS` stage is split on `|` as an `ESMCode` one is; and `cotctl` sends a Bot's `parametrizedBot.version` as written, so a Bot created without one runs on COTLang v2. Installed skills take this from the first command after the update, unless edited; `cotctl skills update --force` replaces those too.
+- **`cotctl release-notes` corrects two earlier notes.** `cotctl release-notes 0.16.0` prints the corrected 0.16.0 note, under a line dated 2026-11-23: it no longer says how an update reaches the server, and what 0.16.0 does is unchanged. `0.17.0-C5` now lists everything `--legacy-replace-workflows` replaces when the YAML leaves it out, and `0.17.0-C6` names the exit code of a `taskExportPermissions` code no AccessRole grants, `2`.
+- **A CI login does not need `--allow-unverified-company` on most environments, contrary to what the 0.12.0 notes said.** The company check reads a route that needs an authenticated token and no permission, so no token is refused it for its permissions. It cannot conclude only when that request fails or its answer names no subdomain; that is when `--allow-unverified-company` keeps a run without a terminal from stopping, at the cost of a company label nothing verified.
+
+### Migration
+
+1. **Install 0.18.0** — `npm install -g @cotctl/cli@0.18.0`, or `cotctl update`. On 0.16.0 and 0.17.0, `apply` and `surveys apply` exit `5` until you do. In CI, move the pinned version on purpose, after reading the breaking changes above.
+2. **Write back the Survey values an earlier re-apply erased** — `hideEmpty`, `skipCodeValidation`, `symbolizes` and `textAlign` on questions, in a raw-format YAML or from a raw export taken before the loss; and a `min` or `max` of `null` that was written as the type's default, as `min: null` or `max: null` in a simplified YAML, since the raw format takes no `null`.
+3. **Export again the Surveys you exported before 0.18.0** before re-applying them, and leave out a `min: null` or `max: null` you wrote to get the default.
+4. **Run `validate --dir` over your Survey directories** and fix what it refuses: table text columns above 1000, `min` and `max` values the server refuses, malformed `options` and `property` filters, options without a `label`, and, in the raw format, exec buttons and `exec.filter.filter` scripts the server refuses.
+5. **In Workflow YAML**, remove `isActive: false` from states that should stay active; declare `isActive` on the deactivated states, SLAs and state machines you name; make every `initialState` name one of its states; write permission codes an AccessRole grants; and keep bots' `maxIterations` at `10000` or less.
+6. **In Schedule YAML**, write a path in each `cotalker` hook, or switch the hook to `api: url`; grant `admin-schedules-write` to the profiles that apply Schedules; and dry-run an older YAML before re-applying it.
+7. **In PropertyType and Property YAML**, write list bounds as whole numbers, 0 or more, only on list nodes; and stop naming a Property that the same file or directory deactivates.
+8. **In pipelines and agents that run without a terminal**, pass the flags the errors name instead of piping an answer into `cotctl`.
+9. **If a pipeline exports every User**, export system Users by their email, and adjust the permissions of the export file if others read it.
+10. **Re-check every branch on `$?`** against the table in *Exit codes*.
+11. **To bring the rest of a repository's YAML up to date**, use the `cotctl-upgrade` skill, or read `cotctl release-notes --since <the version you upgraded from>`.
 
 ## 0.17.0 — 2026-11-14
 
@@ -933,6 +1411,8 @@ The question-type reference now says that a `+property` question's `filters` and
 
 ## 0.12.0 — 2026-09-11
 
+_Edited on 2026-11-28: corrected when a CI login needs `--yes` and `--allow-unverified-company`. What 0.12.0 does is unchanged._
+
 A consolidation release. The headline is that **`cotctl` can now authenticate from the environment**, so a pipeline no longer has to hand-write a profile file. Alongside it, two state-machine settings that could only be configured from the webclient became declarable from YAML — and, in the same pass, stopped being silently erased on every apply.
 
 ### ⚠ Breaking changes
@@ -1001,7 +1481,7 @@ Nothing about the apply changed. The two fields below stopped being wiped, and a
 
   **Do not name that CI variable `COTCTL_TOKEN`.** That name is reserved as an environment credential and exporting it changes the behaviour of every later command that omits `-c`.
 
-  A CI run also needs `--yes`, and on most environments `--allow-unverified-company`: if the token's user cannot read the company record the check cannot conclude, and `--yes` deliberately does not answer that one.
+  A CI run that overwrites an existing profile also needs `--yes`. `--allow-unverified-company` is needed only when the company check cannot conclude — when its read-back of the token's company fails or names no subdomain — and `--yes` deliberately does not answer that one.
 
 - **A state machine can now declare the labels its task cards show.** Until now `cardLabels` could only be configured from the webclient. The YAML takes a slot → PropertyType **code** map, so declaring a slot is what activates it:
 
