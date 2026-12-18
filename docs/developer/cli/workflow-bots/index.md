@@ -4,7 +4,7 @@ sidebar_label: Overview
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/docs/workflows/bots/README.md, data-context.md, company-specific.md @ 18d0110b (2026-11-04) -->
+<!-- adapted from: repositories/cotctl/docs/workflows/bots/README.md, data-context.md, company-specific.md @ a589a955 (2026-12-18); trigger inputs and COTLang examples: backend-monorepo release-5.13.8 (5e8eca2ea3) -->
 
 A **bot** is a unit of automation that runs inside a workflow. When a task changes state, or a survey is answered, the workflow engine executes the bots you wired into that transition — one after another — and routes to the next stage based on the branch each bot returns. Bots are how a workflow *does* things: create a task, send a message, call an external API, branch on a value.
 
@@ -22,9 +22,9 @@ bots:
       - key: s1
         name: PBUpdateTask      # the bot TYPE (technical key)
         version: "2.2.0"        # optional; see "Checking versions" below
-        data:                   # type-specific parameters
-          _id: "{{task._id}}"
-          taskGroup: "{{task.taskGroup}}"
+        data:                   # type-specific parameters, written in COTLang
+          _id: "$VALUE#_id"     # a bot on a transition: the saved Task is at the root
+          taskGroup: "$VALUE#taskGroup"
           status1: "5d2fd97cb448357a12fe59ac"
         next:                   # where to go for each output branch
           SUCCESS: ""           # "" ends this bot
@@ -35,6 +35,22 @@ Two rules that trip people up:
 
 - **cotctl does not resolve ObjectIds inside `stage.data`.** You must pass real ObjectIds. The only automatic resolutions are `surveyTriggers[].survey` (code → ObjectId) and AccessRole permissions by name. Inside `data`, a survey code in `surveyId` will *not* be resolved — pass the ObjectId.
 - **Each bot declares its own output branches** (`SUCCESS`/`ERROR`, `IF`/`ELSE`, `FOUND`/`NOT-FOUND`, `DEFAULT`, …). Declare in `next` every branch the bot can return, or the engine may not find a downstream stage.
+
+## Values in `data` are COTLang
+
+When a bot runs, the strings in its stages' `data` are resolved as **COTLang**, on one of two engines. The bot's own `version`, beside its `name`, picks the engine — without one, as in the example above, it is COTLang v2 — and a stage's `version` does not: that one is its bot type's (see [Which engine runs a bot](../resources/workflows/cotlang.md#which-engine-runs-a-bot)). Every example in this catalog builds its dynamic values from three commands:
+
+| You need | Write | Reads |
+|---|---|---|
+| A key of the run's input | `$VALUE#channel` | the `channel` of the input [the trigger builds](#what-data-a-bot-sees-value--data) |
+| A key deeper in it | `$VALUE#sentAnswer\|_id` | the `_id` inside `sentAnswer` |
+| A key of an earlier stage's result | `$OUTPUT#s_create#task\|_id` | the `task._id` of the result of stage `s_create` |
+| A value inside a text | `$JOIN# #PO#($VALUE#name)` | `PO` and the Task's name, joined by a space |
+
+- **A path goes deeper with `|`, never `.`.** `$VALUE#task._id` reads a key literally named `task._id`, finds none, and resolves to nothing.
+- **A command inside another goes in parentheses**, as `($VALUE#name)` does in the `$JOIN` above. A text that merely contains a command — `"PO $VALUE#name"` — is not resolved: it stays as written on COTLang v2, and fails to parse on v3.
+- **A `{{…}}` placeholder is not COTLang.** It reaches the bot as literal text, on both engines. The only place a `{{…}}` you write is rendered is the `htmlTemplate` of [`PBTemplate`](./actions-messaging-and-surveys.md#pbtemplate) `3.0.0` and [`PBEmail`](./actions-messaging-and-surveys.md#pbemail) `3.0.0`–`3.0.1`, with Mustache, against `img` and the stage's `content`. Without an `htmlTemplate`, those versions render a default template stored on the server.
+- **A plain text is parsed too.** On COTLang v3, `=`, `#`, `|`, `(`, `)`, `[` and `]` are reserved in it, so `"Acme (renamed)"` fails the stage unless escaped; v2 has no escape at all, and a `)` that closes nothing crashes its run. See [What each engine resolves](../resources/workflows/cotlang.md#what-each-engine-resolves) and [Escaping on COTLang v3](../resources/workflows/cotlang.md#escaping-on-cotlang-v3).
 
 ## Error branches
 
@@ -104,45 +120,54 @@ If nothing fits, the escape hatches are the script-executing bots — see [Netwo
 
 ## What data a bot sees (`$VALUE` / `data`)
 
-A bot that looks identical in YAML behaves differently depending on **which slot triggered it**. The value it receives as `$VALUE` (exposed as `data` in the engine) is built by the engine from the trigger context. If your bot lives in an unusual slot, the safest move is to print `$VALUE` once with a `PBMessage` before referencing fields.
+A bot that looks identical in YAML behaves differently depending on **which slot triggered it**. The engine builds the run's input from the trigger, and `$VALUE#<key>` reads it, on both COTLang engines. A key that input does not hold resolves to nothing, so check which slot your bot lives in before you reference one.
 
-The two most common contexts:
+| Slot | What the input holds |
+|---|---|
+| `state.next[i].bots` | The Task that went through the transition, as saved after the change, **at the root**: `$VALUE#_id`, `$VALUE#channel`, `$VALUE#taskGroup`, `$VALUE#smState`, `$VALUE#status1`, `$VALUE#assignee`, … |
+| `state.subtask.bots` | The subtask being created, as saved, at the root |
+| `state.surveyTriggers[i].bots` | The Task at the root, plus the answer that fired the bot under `sentAnswer` |
+| `requiredSurvey.bots` (the StartForm) | `answer`, `task` and `meta` — see below |
 
-**`requiredSurvey.bots` — a state transition with a required form.** When the user submits the form, the input is a `WorkflowStart` shape:
+The other kinds that run bots fill it their own way: an SLA with only `taskGroupId`, `taskId` and `channelId`; a Routine run by a `PBScript` stage with that stage's `data.data`, and one an API call runs with that call's `data`, plus a `source` key; a Schedule with its `body.data`; a Bot with `channel`, `message` and `cmdArgs` when its slash command fires it — the whole Channel and Message, not their ids — or with the body of the API call that runs it, plus a `source` key. No Workflow trigger provides keys such as `tasks`, `amount` or `csv`: they exist only where the run's caller passes them — a `PBScript` stage's `data.data`, a Schedule's `body.data`, or the body of an API run. See [What each engine resolves](../resources/workflows/cotlang.md#what-each-engine-resolves).
 
-| Field | Origin |
+**`requiredSurvey.bots` — the StartForm.** These bots run only when the StateMachine's `taskChannelType` is `bound`, the backend's default. The Workflow YAML does not set it, so a StateMachine `cotctl` creates is `bound`, and an update keeps the stored value: on one switched to `unbound` or `unbound-hierarchy` the bots never run, and nothing reports it. When the StartForm is submitted, the input is:
+
+| Field | What it holds |
 |-------|--------|
-| `answer` | the submitted answer document |
-| `task` | the task whose state is changing |
-| `meta.parentTask` | parent task, if any |
-| `meta.taskGroup` | the task's TaskGroup |
+| `answer` | the submitted answer document: its `_id`, `uuid`, `user`, `survey`, `channel` and `data`, among others |
+| `task` | the Task the StartForm created, when `requiredSurvey.autoCreateTask` is `true` and the answer is not a sub-survey's; otherwise `null` |
+| `meta.parentTask` | the parent Task's id, if any |
+| `meta.taskGroup` | the TaskGroup's id |
 
 ```yaml
 data:
-  taskId: "{{task._id}}"          # task is at the root of $VALUE
-  responderId: "{{answer.user}}"
-  taskGroupId: "{{meta.taskGroup}}"
+  responderId: "$VALUE#answer|user"     # the user who submitted the StartForm
+  taskGroupId: "$VALUE#meta|taskGroup"
+  taskId: "$VALUE#task|_id"             # only with autoCreateTask: true
 ```
 
-**`state.surveyTriggers[i].bots` — a survey answered inside a running state.** Here the engine spreads the **task at the root** and puts the answer under `sentAnswer`:
+**`state.surveyTriggers[i].bots` — a survey answered inside a running state.** Here the engine spreads the **Task at the root** and puts the answer under `sentAnswer`:
 
 | Field | Origin |
 |-------|--------|
-| `_id`, `channel`, `taskGroup`, `status`, … | all `task` fields, spread at the root |
+| `_id`, `channel`, `taskGroup`, `smState`, … | the Task's fields, spread at the root |
 | `sentAnswer` | the answer that triggered the bot |
 
 ```yaml
 data:
-  taskId: "{{_id}}"               # the task itself (root), NOT task._id
-  taskChannel: "{{channel}}"
-  answerId: "{{sentAnswer._id}}"
+  taskId: "$VALUE#_id"                  # the Task itself, at the root
+  taskChannel: "$VALUE#channel"
+  answerId: "$VALUE#sentAnswer|_id"
 ```
 
 Common mistakes in a `surveyTriggers` bot:
 
-- Referencing `task._id` — the task fields are at the root, so it is `{{_id}}`.
-- Referencing `answer` — the field is named `sentAnswer` there.
-- Assuming `meta.taskGroup` exists — it does not; use the task's `taskGroup` field directly.
+- Reading `$VALUE#task|_id` — the Task's fields are at the root, so it is `$VALUE#_id`.
+- Reading `$VALUE#answer|…` — the key is `sentAnswer` there.
+- Reading `$VALUE#meta|taskGroup` — there is no `meta`; read the Task's own `$VALUE#taskGroup`.
+
+**Reading one question's answer.** An answer's `data` is a list with one entry per question, and an entry keeps the values in `process`. Pick the entry by its identifier with `[find=>identifier=<identifier>]`: `$VALUE#sentAnswer|data|[find=>identifier=due_date]|process|0` reads the first value of the `due_date` question. In a StartForm, start from `$VALUE#answer|data` instead.
 
 ## Company-specific bots (`CB*`)
 
