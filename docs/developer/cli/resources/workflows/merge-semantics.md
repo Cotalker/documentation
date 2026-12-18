@@ -118,13 +118,21 @@ The merge exists because pre-0.7.0 `cotctl` emitted near-complete bodies with ha
 
 ## The escape hatch
 
-If you genuinely want the old destructive behavior — omitted fields wiped on the server — there's a flag:
+If you genuinely want the old destructive behavior — what a create fills in, written over what the server holds — there's a flag:
 
 ```bash
 cotctl workflows apply -f workflow.yaml --legacy-replace-workflows
 ```
 
-It builds every level without the server's existing state, filling in the create defaults, so anything you didn't write is cleared. Since 0.14.0 its `--dry-run` shows that write: a permission list it would empty is a `DANGER` finding, so `--fail-on-destructive` exits `2` on it. Since 0.16.0 it names every `cardLabels` slot of a state machine it updates, `null` where the YAML declares none, so a backend that protects stored labels from an empty body doesn't refuse it; the labels end up cleared as before. Since 0.17.0 that includes `taskExportPermissions`: a YAML that declares a root field besides `kind`, `id`, `nameCode` and `stateMachines` but leaves it out empties the stored list — and every YAML written for an earlier `cotctl` leaves it out. A YAML with no root field besides those four does not write the Workflow's lists. It prints a warning and applies only to workflows. It was announced for removal in 0.8.0, which did not happen, and no removal version is announced now — treat it as deprecated and declare the fields you want to keep instead. You almost never want it.
+It builds each level the YAML lists without the server's existing state: a field the YAML omits that a create fills in is sent with that default, which replaces the stored value. What it replaces when the YAML leaves it out:
+
+- **The Workflow**, written only when the YAML declares a root field besides `kind`, `id`, `nameCode` and `stateMachines`; the Group and the TaskGroup are then both patched. The six permission lists are emptied, `hideClosedAfterDays` goes back to `7`, `weight` to `0` and the Group's `isActive` to `true`.
+- **Each state machine the YAML lists.** Its `requiredSurvey` is removed — the StartForm's Survey, its bots and its permissions — and a declared one loses the `bots` and `permissions` it omits, with `autoCreateTask` back to `false`. Every card-label slot the YAML does not declare is cleared, `allowedExtensions` is emptied, and a `unique` asset that leaves `property` out loses the stored one.
+- **Each state the YAML lists.** Its `surveyTriggers` and its `subtask` bots are emptied and its `subtask` target is cleared; a survey trigger it lists loses the bots it omits. A state that declares `next` writes it whole: each transition it lists loses the `requiredSurvey`, the `permissions` and the bots it omits, and goes back to `manual` when it omits `canChange`. A state that leaves `next` out keeps its stored transitions.
+
+The rest of what the YAML omits is kept, as without the flag: the Workflow's `nameDisplay`, `nameTranslations`, `color`, `icon`, `availableViews`, `defaultView`, `taskPaginationLimit`, `defaultSelectedTaskTab` and `defaultSortBy`, a state machine's `description`, and every state machine and state the YAML leaves out. A write that would change nothing is still not sent.
+
+Since 0.14.0 its `--dry-run` shows that write: a permission list it would empty is a `DANGER` finding, so `--fail-on-destructive` exits `2` on it. Since 0.16.0 it names every `cardLabels` slot of a state machine it updates, `null` where the YAML declares none, so a backend that protects stored labels from an empty body doesn't refuse it; the labels end up cleared as before. Since 0.17.0 that includes `taskExportPermissions`: a YAML that declares a root field besides `kind`, `id`, `nameCode` and `stateMachines` but leaves it out empties the stored list — and every YAML written for an earlier `cotctl` leaves it out. It prints a warning and applies only to workflows. It was announced for removal in 0.8.0, which did not happen, and no removal version is announced now — treat it as deprecated and declare the fields you want to keep instead. You almost never want it.
 
 ## See also
 
