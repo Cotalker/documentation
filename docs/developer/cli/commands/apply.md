@@ -4,7 +4,7 @@ sidebar_label: apply
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/commands/apply.ts, src/lib/yaml-discovery.ts, src/lib/survey-validator.ts, src/lib/migration-diagnostics.ts, docs/commands/apply.md @ 181697b5 (2026-11-28) -->
+<!-- source: repositories/cotctl/src/commands/apply.ts, src/lib/kinds.ts, src/lib/kind-applier.ts, src/lib/directory-applier.ts, src/lib/write-permissions.ts, src/lib/write-access.ts, src/lib/document-write-access.ts, src/lib/token-access.ts, src/lib/write-check-notice.ts, src/lib/yaml-discovery.ts, src/lib/survey-validator.ts, src/lib/migration-diagnostics.ts, src/commands/bots.ts, src/commands/routines.ts, src/schemas/bot-admin.schema.ts, docs/commands/apply.md @ a589a955 (2026-12-18) -->
 
 `cotctl apply` is the command that actually changes a Cotalker environment. It takes your YAML and makes the platform match it — creating resources that don't exist and updating those that do. This is the verb you'll use most, so it's worth understanding well.
 
@@ -12,7 +12,7 @@ There are two ways to run it, depending on whether you're deploying one file or 
 
 | Mode | Flag | Purpose |
 |---|---|---|
-| Single file | `-f <file>` | Apply one YAML file of the seven kinds marked ✅ below; the other five go through their own command (`cotctl bots apply`, …) or `--dir` |
+| Single file | `-f <file>` | Apply one YAML file, of any of the twelve kinds below — one kind per file |
 | Directory | `--dir <path>` | Apply the YAML files below a folder, in the correct dependency order between kinds — hidden folders and `node_modules` skipped since 0.17.0 |
 
 <div className="alert alert--primary">
@@ -23,30 +23,43 @@ There are two ways to run it, depending on whether you're deploying one file or 
 
 ## How apply decides what to do
 
-`apply` reads the `kind:` field at the top of your YAML and routes to the right handler. **Twelve** kinds are supported by `apply --dir`, applied in this order. `apply -f` takes the seven `validate` knows — the same ✅ column:
+`apply` reads the `kind:` field at the top of your YAML and routes to the right handler. **Twelve** kinds are supported — by `apply -f` and `apply --dir` alike, and by `validate` — and `apply --dir` applies them in this order:
 
-| `kind:` | What it manages | `validate` and `apply -f` know it |
-|---|---|:--:|
-| `AccessRole` | Permissions | ✅ |
-| `PropertyType` | Data model schemas | ✅ |
-| `Property` | Data model instances | ✅ |
-| `JobTitle` | Org positions (Cargos) | ✅ |
-| `Survey` | Forms | ✅ |
-| `Workflow` | Processes and state machines | ✅ |
-| `Routine` | Reusable script routines | ❌ |
-| `Sla` | Service-level agreements | ❌ |
-| `Schedule` | Scheduled runs | ❌ |
-| `User` | People | ✅ |
-| `Bot` | Bots | ❌ |
-| `Webhook` | Event subscriptions | ❌ |
+| `kind:` | What it manages |
+|---|---|
+| `AccessRole` | Permissions |
+| `PropertyType` | Data model schemas |
+| `Property` | Data model instances |
+| `JobTitle` | Org positions (Cargos) |
+| `Survey` | Forms |
+| `Workflow` | Processes and state machines |
+| `Routine` | Reusable script routines |
+| `Sla` | Service-level agreements |
+| `Schedule` | Scheduled runs |
+| `User` | People |
+| `Bot` | Bots |
+| `Webhook` | Event subscriptions |
 
-<div className="alert alert--warning">
+<div className="alert alert--info">
 
-**The last column is not decoration.** `cotctl validate` recognises only the seven marked ✅, so a directory holding a `Routine`, `Sla`, `Schedule`, `Bot` or `Webhook` file **fails `validate --dir` with `unrecognized kind`** — at the step before the one that would have applied it without complaint. Until the gap closes, keep those five in their own directory or let the validation step tolerate them. See [validate](./validate.md).
+**Changed in 0.19.0 — `apply -f` and `validate` take all twelve kinds.** `apply -f` used to refuse a `Routine`, `Sla`, `Schedule`, `Bot` or `Webhook` file with `Unknown kind` and exit `1`, sending you to the kind's own command or to `--dir`. It now sends what `apply --dir` sends for the same document. Without `-y` or `--dry-run`, a `Routine` or `Bot` file is previewed first and applied once you confirm `Apply <n> change(s) to <profile>?`. And `validate` recognises the same twelve, so `validate --dir` no longer stops a directory that `apply --dir` applies without complaint — see [validate](./validate.md#kinds).
 
 </div>
 
-If `kind:` is missing or unrecognized, `apply` stops and lists the valid options (plus the entity-scoped form for each, like `cotctl roles apply`). It never guesses.
+<a id="unknown-or-missing-kind"></a>
+
+**A `kind` `cotctl` does not know is refused, never guessed.** `apply -f` stops before anything is sent, with exit `1`, naming the kind you most likely meant when one is close (0.19.0+) and listing the twelve, with the entity-scoped form of each:
+
+```
+Error: Unknown kind 'Surveys' in my-survey.yaml
+unrecognized kind "Surveys" — did you mean "Survey"?
+Supported kinds: AccessRole, PropertyType, Property, JobTitle, Survey, Workflow, Routine, Sla, Schedule, User, Bot, Webhook
+Hint: each kind also has an entity-scoped form:
+  AccessRole   → cotctl roles apply -f <file>
+  …
+```
+
+A file with no `kind` is refused the same way, as `Unknown kind 'undefined'`. `apply --dir` tells the two apart since 0.19.0. A document with no `kind` is not a `cotctl` resource, and it is skipped: `[skip] <file>: no "kind" field: not a cotctl resource`. A `kind` `cotctl` does not know — an empty `kind` included — fails its file with the same `unrecognized kind` message: nothing is written and the run exits `1`, or, with `--continue-on-error`, the file is reported as an error and the other files apply. Before 0.19.0 `apply --dir` skipped such a file and exited `0`, so a misspelt `kind` went unapplied without a word.
 
 **Create vs. update is automatic.** `apply` looks the resource up by its `code` (or `name`). If it doesn't exist, it's created; if it does, it's updated. You don't choose — you just describe the desired state.
 
@@ -65,7 +78,7 @@ The unified `apply` is deliberately lean — a common core plus a few kind-speci
 | `-f, --file <path>` | all | **(required)** Path to the YAML file |
 | `-c, --company <profile>` | all | **(required)**, unless an [environment credential](../authentication.md#running-without-a-profile-the-environment-credential) supplies it. Profile to use |
 | `--dry-run` | all | Validate and show what *would* be sent, without applying |
-| `--diff <mode>` | PropertyType, Property, Workflow, Survey | **New in 0.14.0.** How much per-field diff a `--dry-run` prints under each `Would CREATE` / `Would UPDATE` line: `off`, `compact` (default) or `verbose`. Since 0.16.0, `verbose` also lists what an entity with nothing to change keeps, under its `No changes` line |
+| `--diff <mode>` | PropertyType, Property, Workflow, Survey, and since 0.19.0 Routine and Bot | **New in 0.14.0.** How much per-field diff a `--dry-run` prints under each `Would CREATE` / `Would UPDATE` line: `off`, `compact` (default) or `verbose`. Since 0.16.0, `verbose` also lists what an entity with nothing to change keeps, under its `No changes` line |
 | `-y, --yes` | all | Skip confirmation prompts (warnings still print to stderr) — all but one: emptying the `accessRoles` of the system `admin` or `bot` JobTitle asks you to type its code even with `-y` |
 | `--skip-semantic-validation` | Survey only | Skip semantic checks — hard error on any other kind. Since 0.17.0 it does not silence the [migration warnings](./validate.md#migration-diagnostics) about a Survey's legacy forms |
 | `--skip-remote-validation` | Survey only | Skip the remote checks — identifiers, references (Survey, PropertyType, JobTitle, Property) and permission names — hard error on any other kind. A missing sub-survey and an unknown AccessRole in `permissions` still stop the apply, which resolves both before writing; a `--dry-run` with the flag doesn't report them. A YAML that sets the survey's `id` still has its `code` compared with the server's, and a `--dry-run` does report that one |
@@ -74,10 +87,12 @@ The unified `apply` is deliberately lean — a common core plus a few kind-speci
 | `--lax-code` | JobTitle only | On *update* only, downgrade the code-format check to a warning when the existing record's code is already non-conforming |
 | `--rollback` | Workflow only | On a mid-apply error, deactivate the resources created during the partial apply |
 | `-q, --quiet` | all | Suppress advisory warnings and the `--dry-run` diff — since 0.17.0 also the [migration warnings](./validate.md#migration-diagnostics) about a Survey's legacy forms, which used to print regardless. Errors and destructive findings still surface |
-| `--allow-script-bots` | Workflow | Opt in to `PBScript` / `CCJS` / `ESMCode` bot stages, which run arbitrary JavaScript. Without it the apply is refused before any write |
-| `--legacy-replace-workflows` | Workflow only | Escape hatch that restores pre-0.7.0 destructive replace semantics. Prints a warning to stderr. **Deprecated, with no removal version announced** — earlier releases promised 0.8.0, which never happened |
+| `--allow-script-bots` | Workflow, Routine, Sla, Schedule, Bot | Opt in to `PBScript` / `CCJS` / `ESMCode` bot stages, which run arbitrary JavaScript. Without it the apply is refused before any write |
+| `--legacy-replace-workflows` | Workflow only | Escape hatch that restores pre-0.7.0 destructive replace semantics — what it empties and what it keeps is in [Workflow merge semantics](../resources/workflows/merge-semantics.md#the-escape-hatch). Prints a warning to stderr. **Deprecated, with no removal version announced** — earlier releases promised 0.8.0, which never happened |
 
 The `--skip-*` flags are Survey-only by design: passing them with any other kind (or a directory containing non-Survey files) is a hard error, not a silent no-op. And `--continue-on-error` and `--json` exist only for `--dir`: with `-f` they are refused, exit `1`, before anything is read.
+
+**One kind per file.** A file may hold several documents of one kind — except a `Workflow` or a `Survey`, which holds exactly one. A file that mixes kinds is refused with exit `1` (`Mixed kinds in <file>`); apply it with `--dir`. A file that declares one identifier twice writes nothing and exits `2`, before any preview — since 0.19.0 a Routine's `code` or a Bot's `name` too, as the kind's own command refuses it. A Routine or Bot document that fails its schema is handled differently by each path today: `routines apply` and `bots apply` refuse the whole file with exit `2` and write nothing; `apply -f` shows the error in its preview, or under `--dry-run`, and writes nothing, exit `2`; `apply -f -y`, which has no preview, writes the file's other documents and exits `2`; `apply --dir` without `-y` writes nothing, and with `-y` writes that file's other documents, then stops unless `--continue-on-error`. See [Bots](../resources/bots.md).
 
 <div className="alert alert--secondary">
 
@@ -170,7 +185,7 @@ What changed in **0.16.0** for `properties apply`, `property-types apply`, `appl
 - **A Property `code` is refused only when the apply would create the Property** — one shorter than 3 or longer than 50 characters, or outside `^[a-z][_a-z0-9]*$`. The backend stores many codes that do not match, a PATCH cannot change a stored code, and the export writes them as stored, so an update of such a Property goes through. Depending on the server's configuration, the apply of an update that sends a change to such a Property can still fail, although the dry run reports it as an update; a re-apply that changes nothing sends no request. `validate` only warns about such a code.
 - **With an `id` in the YAML, the dry run reads by `id`, as the apply does.** It refuses an `id` with a new code, an `id` with another Property's code, an `id` the backend does not hold and a changed `propertyType`, each with the apply's message.
 - **An `id` the backend answers with a `404` fails only that Property** (`Property with id '<id>' was not found`, exit `1`), and the other Properties of the file are applied. `apply --dir` still stops after that file unless `--continue-on-error`.
-- **A `COTProperty` node of `schemaInstance` takes a Property `code`**, and the apply sends that Property's `_id`; an `_id` is sent as written. The value must name an active Property of the node's `subType`: anything else — a Property of another `subType`, any reference under a node with no `subType`, an `_id` of a deleted or deactivated Property, an empty item in a list, a Property the list already holds, a single value in an `isArray` node, a list in a single-value node, an empty `required` node, a list outside `arrayMin` / `arrayMax` — fails that Property alone, dry run included. A value the Property already stores stays, with a warning. A code that names no Property also fails only its Property, and the dry run previews the others. Under `apply --dir`, the diff shows a reference to a Property an earlier file creates as `<id of <code>, created by this batch>`. See [Properties](../resources/properties.md).
+- **A `COTProperty` node of `schemaInstance` takes a Property `code`**, and the apply sends that Property's `_id`; an `_id` is sent as written. The value must name an active Property of the node's `subType`: anything else — a Property of another `subType`, any reference under a node with no `subType`, an `_id` of a deleted or deactivated Property, an empty item in a list, a Property the list already holds, a single value in an `isArray` node, a list in a single-value node, an empty `required` node, a list outside `arrayMin` / `arrayMax` — fails that Property alone, dry run included. A value the Property already stores stays, with a warning. A code that names no Property also fails only its Property, and the dry run previews the others. Under `apply --dir`, the diff shows a reference to a Property an earlier file creates as `<id of <code>, created by this batch>`. See [Properties](../resources/properties.md). Since 0.19.0 `arrayMin` and `arrayMax` are checked on a list node of any `basicType`, not only `COTProperty` — see [List length on any `basicType`](../resources/properties.md#list-length-on-any-basictype).
 - **A schema node `key` the backend refuses is refused before anything is sent.** On a node the apply creates, the key must be 3 to 50 characters matching `^[a-z][a-z0-9_]*$`; a type stored with such a key still updates. A `key` longer than 62 minus the length of the type's `code` is refused on a type the apply creates, and on an update of a type that stores one whenever the update sends something — the backend refuses every write of such a type. An update that sends nothing only warns. `validate` warns about both (check `S7`).
 
 A dry run also prints the **destructive findings** — a permission list emptied whole, the questions a survey update would deactivate, a state machine deactivated, card labels dropped — on stderr, under each resource: `⚠ DANGER` for the worst, `⚠ warn` for the rest. (Before 0.14.0 the unified `apply` computed these and never showed them.) What the unified `apply` still lacks is `--fail-on-destructive`: its exit code never changes with a finding. **When a danger finding should fail the run, preview with the entity-scoped command** first:
@@ -220,7 +235,7 @@ schemaNodes:
     display: Serial number
 ```
 
-The other fourteen nodes travel as stored. It works for seven kinds, on the keyed lists below, wherever those kinds are applied — `apply --dir`, `apply -f` (a PropertyType, a Workflow or, since 0.18.0, a Survey), and `property-types`, `bots`, `routines`, `slas`, `schedules`, `surveys` and `workflows apply`:
+The other fourteen nodes travel as stored. It works for seven kinds, on the keyed lists below, wherever those kinds are applied — `apply --dir`, `apply -f` (all seven since 0.19.0; before, a PropertyType, a Workflow or, since 0.18.0, a Survey), and `property-types`, `bots`, `routines`, `slas`, `schedules`, `surveys` and `workflows apply`:
 
 | Kind | List | Elements matched by |
 |---|---|---|
@@ -243,15 +258,15 @@ The other fourteen nodes travel as stored. It works for seven kinds, on the keye
 Exceptions worth knowing before you rely on it:
 
 - **A workflow slot written as `bots: []` is still emptied**, deleting the bot stored there with its stages; the dry run and the apply warn about it. Leave `bots` out to keep the bot.
-- **A bot's `commands: []` deletes nothing** under the marker, and `cotctl bots apply` does not ask for the bot name then (its confirmation prompt still runs unless `-y`).
+- **A bot's `commands: []` names no command under the marker**, so it deletes nothing and is accepted, and `cotctl bots apply` asks nothing about it: its one prompt is the confirmation of the batch (`Proceed?`), which `-y` skips. Since 0.19.0 it never asks for a Bot's name typed back. Without the marker, since 0.19.0, every apply refuses it with exit `2` — before anything is sent, except under `apply --dir -y`, which has no preview and refuses it when the Bot's turn comes. See [Bots](../resources/bots.md).
 - **A stage named under another bot type** than its stored pair is not completed: it replaces that stage as written, with a warning. Editing a stored `PBScript` stage still needs `--allow-script-bots`.
 - **Not covered:** a routine's `dataType` (a partial routine that declares it is refused), a raw-format survey, lists of plain values such as permission codes, and every other kind. `--legacy-replace-workflows` and `surveys apply --legacy-replace` refuse the marker. See [Partial surveys](../resources/surveys.md#partial-surveys).
 
-**A `partial: true` document the apply refuses** — no stored entity, a key it cannot pair, or a merged document that is not valid — exits `2` for every kind since 0.18.0. A PropertyType exited `1`, and so did a Workflow when the schema rejected the YAML before the merge, when its `nameCode` or `id` was not stored, when a state machine it named was stored pointing at a `propertyType` or `asset.propertyType` that no longer exists, and when it came with `--legacy-replace-workflows`; a pipeline that matched `1` for those matches `2`. A `partial: true` document still exits `1` for anything it would exit `1` for without the marker.
+**A `partial: true` document the apply refuses** — no stored entity, a key it cannot pair, or a merged document that is not valid — exits `2` for every kind since 0.18.0. A PropertyType exited `1`, and so did a Workflow when the schema rejected the YAML before the merge, when its `nameCode` or `id` was not stored, when a state machine it named was stored pointing at a `propertyType` or `asset.propertyType` that no longer exists, and when it came with `--legacy-replace-workflows`; a pipeline that matched `1` for those matches `2`. The merged document's own rules are among those refusals: a Workflow transition to a State that is deactivated or none of its state machine's, or a `survey` gate left without a Survey, exits `2` in a `partial: true` document, where a complete one exits `1`. Some refusals keep the `1` they have without the marker. Among them: a write the token cannot make, on any kind; a script-executing stage without `--allow-script-bots`, in a Workflow, an SLA or a Schedule; and, for a Workflow, a reference the apply looks up on the server — a PropertyType, Property or Survey not found, or a new State's Property of another PropertyType or deactivated.
 
 **Only `true` is read.** That is a different refusal: any other value of `partial` — `false`, `null`, a string — and the key on any other kind are refused before anything is sent, whatever the document holds: `apply -f` exits `2`, and `apply --dir` treats the file as unreadable (exit `1`). In 0.13.0 the key was dropped without a word on a PropertyType, AccessRole, Property, User, Workflow or Survey, which then applied as complete documents — so a YAML that carries the key on those kinds now fails until you remove it.
 
-`cotctl validate` checks a partial PropertyType, Workflow or Survey on its own fields only (an `S5` warning under `--dir`); the merged document is checked by `apply`, its `--dry-run` included — for Bot, Routine, SLA and Schedule, which `validate` does not recognise, that is the only check before a write. Since 0.18.0, `validate --remote` looks up the stored Workflow a partial Workflow edits (`R6`) and each Survey it names (`R3`), and fails one the dry run would refuse.
+`cotctl validate` checks a partial document on its own fields only — a PropertyType, Workflow or Survey, and since 0.19.0 a Bot, Routine, SLA or Schedule, which it did not recognise before (an `S5` warning under `--dir`); the merged document is checked by `apply`, its `--dry-run` included. Since 0.18.0, `validate --remote` looks up the stored Workflow a partial Workflow edits (`R6`) and each Survey it names (`R3`), and fails one the dry run would refuse.
 
 ## Directory mode
 
@@ -365,7 +380,7 @@ Under `--dry-run` the per-resource lines read `[CREATE]`, `[UPDATE]` or `[NO-OP]
 
 ### `--continue-on-error`
 
-By default the run stops at the first failure. With `--continue-on-error` a resource that fails is reported and the rest still apply — a file whose YAML or `partial` key cannot be read is skipped whole, and so is one with an unreadable `file://` reference outside a Survey; in a Survey, such a reference fails only that Survey. The run still exits non-zero: with the first of `3` (a partial apply), `2` (a refusal) or `1`, in that order. A Ctrl-C at a prompt stops the run either way. The refusals that exit `2` include the `partial: true` ones listed under [Partial documents](#partial-documents-partial-true).
+By default the run stops at the first failure. With `--continue-on-error` a resource that fails is reported and the rest still apply — a file whose YAML or `partial` key cannot be read is skipped whole, and so is one with an unreadable `file://` reference outside a Survey; in a Survey, such a reference fails only that Survey. The run still exits non-zero: with the first of `3` (a partial apply), `2` (a refusal) or `1`, in that order. A Ctrl-C at a prompt stops the run either way. The refusals that exit `2` include the `partial: true` ones listed under [Partial documents](#partial-documents-partial-true). Since 0.19.0 a file whose `kind` `cotctl` does not know is reported as an error and the other files apply, and so are the documents the token cannot write — see [Write permission](#write-permission).
 
 A run that stops early names, on stderr right under the summary, the files it never reached — `Not reached, the run stopped before them: <file>, …` (new in 0.16.0). A mixed-kind file that ran in part is named with the kinds that did not run, as `<file> (<Kind>, …)`. The `skipped` count of the summary covers only what the run chose to skip; the summary line stays the last line of stdout. The line is not printed under `--dry-run` or `--json`.
 

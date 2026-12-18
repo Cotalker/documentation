@@ -4,7 +4,7 @@ sidebar_label: validate
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/commands/validate.ts, src/lib/migration-diagnostics.ts, src/lib/survey-only-flags.ts, src/lib/survey-validator.ts, src/lib/yaml-discovery.ts, docs/commands/validate.md @ 181697b5 (2026-11-28) -->
+<!-- source: repositories/cotctl/src/commands/validate.ts, src/lib/kinds.ts, src/lib/offline-checks.ts, src/lib/directory-validator.ts, src/lib/cross-reference-checker.ts, src/lib/validate-remote.ts, src/lib/write-access.ts, src/lib/token-access.ts, src/lib/write-check-notice.ts, src/lib/migration-diagnostics.ts, src/lib/survey-only-flags.ts, src/lib/survey-validator.ts, src/lib/yaml-discovery.ts, src/schemas/workflow.schema.ts, src/lib/script-src-pipe.ts, docs/commands/validate.md @ a589a955 (2026-12-18) -->
 
 `cotctl validate` checks your YAML *before* you deploy it. Getting into the habit of validating first is one of the highest-value things you can do as a partner: it catches mistakes on your machine, in seconds, instead of as a half-applied change in a customer's environment.
 
@@ -36,13 +36,17 @@ If something's wrong, it tells you what and where:
   - code: code must start with a lowercase letter and contain only lowercase letters, numbers, and underscores
 ```
 
-File mode isn't survey-only. It reads the `kind` field and runs the matching schema for **seven** kinds — `Survey`, `AccessRole`, `PropertyType`, `Property`, `JobTitle`, `Workflow`, `User`. (A file with no `kind` is treated as a Survey, for backward compatibility.)
+<a id="kinds"></a>
+
+File mode isn't survey-only. It reads the `kind` field and runs the matching schema for the **twelve** kinds `apply` writes — `AccessRole`, `PropertyType`, `Property`, `JobTitle`, `Survey`, `Workflow`, `Routine`, `Sla`, `Schedule`, `User`, `Bot` and `Webhook`. (A document with no `kind`, or an empty one, is treated as a Survey, for backward compatibility; [directory mode](#directory-mode--a-whole-folder-offline) skips one with no `kind` and fails an empty one instead.) A `kind` `cotctl` does not know fails its document with exit `1`, naming the kind it most likely meant — or, when none is close, listing the twelve:
+
+```
+✗ my-survey.yaml: unrecognized kind "Surveys" — did you mean "Survey"?
+```
 
 <div className="alert alert--warning">
 
-**`validate` recognises seven kinds; `apply` applies twelve.** The five `apply` handles that `validate` does not are `Routine`, `Sla`, `Schedule`, `Bot` and `Webhook`. A file of one of those kinds is reported as an **unrecognized kind** and fails the run — so the natural pipeline of `validate --dir` followed by `apply --dir` **stops at the validation step** on a directory that `apply` would have deployed without complaint.
-
-Until the gap closes, either keep those five kinds in a directory of their own, or let the validation step tolerate them. This is a gap in `cotctl`, not a problem with your files.
+**Changed in 0.19.0 — `validate` takes the twelve kinds `apply` writes.** It used to recognise seven, and failed a `Routine`, `Sla`, `Schedule`, `Bot` or `Webhook` file as an **unrecognized kind**, exit `1` — so `validate --dir` followed by `apply --dir` stopped at the validation step on a directory `apply` deployed without complaint. Those five now get their schema (`S3`), the warnings on their bots (`S10`, `S11`, `S14`), a Schedule's `cron` (`S12`) and a Routine's `body.version` (`S15`), and pass when they are valid. No cross-reference check reads them, and of the remote checks only the write permission (`R9`). With `--json`, such a file's `kind` is its own (`"kind": "Sla"`), where it was `"Unknown"`. A pipeline that kept those kinds in a directory of their own, or checked them with each kind's `--dry-run` instead, can drop the workaround.
 
 </div>
 
@@ -55,10 +59,12 @@ Under the hood, up to three layers of checking run — but only the first applie
 | Structure (Zod) | Types, required fields, enums | **All kinds** | Always on |
 | Migration | **New in 0.17.0.** A form written under a name `cotctl` has replaced — `hint`, `api`, `translations.hint`, `personFilter.allow: no_filter`, `subtype: long_text` — warns (`M1`); a form a later version no longer accepts fails the document (`M2`). See [Migration diagnostics](#migration-diagnostics) | **Survey only** | Always on |
 | Semantic | Per-type rules (a `property` question's `filters`, each filter's `tree.filter` and `creation.permissions` must be lists, a jobTitle `jobs` must be a list or `"*"`, a `survey` question needs a non-empty `surveyCode`, a table text column's `min` not above its `max`), `function run()` in exec hooks, the JavaScript of a simplified `exec.onChange`, `exec.presave` and `exec.filter`, buttons in the wrong stage | **Survey only** | `--skip-semantic-validation` |
-| Remote | Identifier uniqueness across the company, and that the referenced PropertyTypes, JobTitles, Properties and `survey`-question surveys exist (with a warning for an inactive embedded survey); on a **Workflow**, the `data` entries each bot stage's type requires — warnings only — and, since 0.16.0, that the Surveys it names exist; since 0.18.0, that each of its permission codes is granted by an AccessRole (`R8`), and for a `partial: true` Workflow, that the Workflow it edits is stored (`R6`); and a `COTProperty` naming a Property an earlier document of the file deactivates (`R7`) | **Survey**, a Workflow's Surveys, permission codes and bot stages, and a Property's references | Needs `--remote` + `-c <profile>` |
+| Per kind | The [schema checks](#schema-checks) `S6` to `S16`, read from the document alone: warnings about a Property `code`, a schema node `key` or bound, a missing `display`, a bot's script `src` or `maxIterations`, a container that leads back to itself, a PropertyType tag, a Routine's `body.version` and a transition that clears its Survey, and a Schedule's `cron` (`S12`), which fails | PropertyType, Property, JobTitle, Workflow, Routine, Sla, Schedule, Bot | Always on |
+| Remote | Identifier uniqueness across the company, and that the referenced PropertyTypes, JobTitles, Properties and `survey`-question surveys exist (with a warning for an inactive embedded survey); since 0.19.0, that a Survey's `permissions` and `permissionsV2` hold what the apply accepts (`R10`); on a **Workflow**, the `data` entries each bot stage's type requires — warnings only — and, since 0.16.0, that the Surveys it names exist; since 0.18.0, that each of its permission codes is granted by an AccessRole (`R8`), and for a `partial: true` Workflow, that the Workflow it edits is stored (`R6`); since 0.19.0, that the Properties its States name exist and can hold a new State (`R5`); on a Property, a `COTProperty` naming a Property an earlier document of the file deactivates (`R7`), and since 0.19.0 a `COTProperty` code that names no active Property (`R11`) and a list outside its node's bounds (`R12`); and, since 0.19.0, on **every** document, that the token can write it (`R9`) | **Survey**, Workflow and Property; the write permission on **every kind** | Needs `--remote` and a [credential that works](#remote-credential) |
 
 <a id="survey-only-flag"></a>
-**`--skip-semantic-validation` is Survey-only**, as in `apply` (0.17.0+). A file holding a document of another kind `apply` knows — a Routine included, which `validate` does not check — is refused once the file loads, before any document is checked, with exit `1` and nothing on stdout, `--json` included:
+
+**`--skip-semantic-validation` is Survey-only**, as in `apply` (0.17.0+). A file holding a document of another kind `apply` knows is refused once the file loads, before any document is checked, with exit `1` and nothing on stdout, `--json` included:
 
 ```
 Error: --skip-semantic-validation / --skip-remote-validation are Survey-only.
@@ -67,7 +73,7 @@ The file <path> has kind: <kind>. Remove the flag or use a Survey YAML.
 
 Before 0.17.0, `validate -f` accepted the flag on any kind and ignored it. Remove the flag, or validate the Surveys on their own. Directory mode refuses a directory the same way, with `Directory <path> contains <kind> documents. Remove the flag or use Survey files only.` The flag skips only the semantic checks: the schema and the [migration diagnostics](#migration-diagnostics) still run.
 
-Non-Survey kinds get the structural (Zod) layer only — plus, for a Workflow under `--remote`, the Survey lookup and the bot-stage check, and the Property `code` and schema-node `key` warnings described below. Remote checks reach the API, so they require a profile:
+Non-Survey kinds get the structural (Zod) layer and their [per-kind checks](#schema-checks) — which file mode prints as warnings, and as an error for a Schedule's `cron` — plus, under `--remote`, the remote checks below. Remote checks reach the API, so they require a profile:
 
 ```bash
 cotctl validate -f my-survey.yaml --remote -c acme
@@ -166,9 +172,9 @@ The first four are checked in the simplified format; `subtype: long_text` in bot
 }
 ```
 
-- **`fileResults` holds the file's one entry**, with the issue ids of directory mode: `S1` for a file that cannot be read or parsed or holds no document (a FAIL here, exit `1`), `S2` for an unrecognized `kind`, `S3` for a schema error, `S4` for the Survey semantic checks, `S5` to `S7` for the warnings file mode prints, `M1` and `M2` with their `note`. A document without `kind` is checked as a Survey, as file mode does without `--json`.
-- **With `--remote`, `remoteResults`** lists `R1`, `R2` and `R3` as directory mode does. There is no `crossRefResults`: the cross-reference checks look across the files of a directory.
-- **Only the report goes to stdout**, and `M1` and `M2` appear in it, not on stderr. An error that stops the run — a missing profile with `--remote`, or the [Survey-only](#survey-only-flag) refusal — prints nothing on stdout and exits `1`.
+- **`fileResults` holds the file's one entry**, with the issue ids of directory mode: `S1` for a file that cannot be read or parsed or holds no document (a FAIL here, exit `1`), `S2` for an unrecognized `kind`, `S3` for a schema error, `S4` for the Survey semantic checks, `S5` to `S16` for the per-kind checks — warnings, but for `S12` —, `X8` and, offline, `X9` for the file's Properties, and `M1` and `M2` with their `note`. A document without `kind` is checked as a Survey, as file mode does without `--json`.
+- **With `--remote`, `remoteResults`** lists the remote checks as directory mode does: `R1` to `R3` and `R5` to `R12`, while `R4` looks across the files of a directory. An `R9` FAIL also carries the missing `permission` and `limitedBy`. There is no `crossRefResults`: the cross-reference checks look across the files of a directory.
+- **Only the report goes to stdout**, and `M1` and `M2` appear in it, not on stderr. An error that stops the run — a missing profile or a [credential that does not work](#remote-credential) with `--remote`, or the [Survey-only](#survey-only-flag) refusal — prints nothing on stdout and exits `1`.
 
 ### `file://` references
 
@@ -192,23 +198,30 @@ cotctl validate --dir ordenes-compra/
 
 It reads the files `apply --dir` reads: every `.yaml` and `.yml` file below the directory, at any depth. **From 0.17.0, hidden files and folders and `node_modules` below it are skipped** without a message — a name that starts with `.`, such as `.git/`, `.claude/` or `.gitlab-ci.yml`. Before, a repository with the [Skills](../skills.md) installed locally had the example YAMLs under `.claude/skills/` validated too. The directory you pass is read even when its own name starts with `.`; to validate YAML kept in a hidden folder, pass that folder, or each file to `-f`. Symbolic links below the directory are not followed.
 
-It runs two families of checks. **Schema checks**, per file:
+<a id="schema-checks"></a>
+
+It runs two families of checks. **Schema checks**, per file — `validate -f` makes the same ones, and shows their ids only under `--json`:
 
 | ID | Check |
 |---|---|
 | S1 | File parses as valid YAML |
-| S2 | `kind` is present and recognized, and a top-level `partial` key, if any, is `true` on a kind that reads it |
-| S3 | Document validates against the schema for its `kind` |
+| S2 | `kind` is one of the twelve `apply` writes, and a top-level `partial` key, if any, is `true` on a kind that reads it. A `kind` `cotctl` does not know fails, an empty one included (which `validate -f` reads as a Survey), naming the kind it most likely meant (`unrecognized kind "Surveys" — did you mean "Survey"?`). Since 0.19.0 a document with no `kind` is a WARN and is skipped (`no "kind" field: not a cotctl resource, skipped`), as `apply --dir` skips it; it used to fail the run with `missing "kind" field` |
+| S3 | Document validates against the schema for its `kind`. Since 0.19.0 that includes a Workflow's transitions, as the webclient's state editor saves them: each `next[].target` must be a State its state machine declares and does not deactivate, and a `canChange: survey` transition must name its `requiredSurvey` — every dry run and the apply refuse both with exit `1`. A `partial: true` fragment is checked alone, so only a `survey` gate cleared with `requiredSurvey: null` fails it; the dry run and the apply check it merged with the stored Workflow, and refuse a transition the merge still breaks with exit `2`. See [Transitions](../resources/workflows.md#transitions) |
 | S4 | **New in 0.12.0.** A survey's semantic rules — repeated identifiers, reserved identifiers, a `dependsOn` pointing at an identifier that does not exist. FAIL for errors, WARN for warnings. Since 0.17.0 `--skip-semantic-validation` skips it, as `apply --dir` does; before, it accepted the flag and ran the checks anyway |
-| S5 | **New in 0.14.0.** A `partial: true` PropertyType or Workflow passed against its own fields only (WARN). It is left out of the cross-reference checks: the merged document is validated by `apply` |
+| S5 | **New in 0.14.0.** A `partial: true` document passed against its own fields only (WARN) — a PropertyType or a Workflow, since 0.18.0 a Survey, and since 0.19.0 a Bot, Routine, SLA or Schedule. It is left out of the cross-reference checks: the merged document is validated by `apply` |
 | S6 | **New in 0.16.0.** A Property `code` the API refuses when it creates a Property — shorter than 3 or longer than 50 characters, or outside `^[a-z][_a-z0-9]*$` (WARN). The apply refuses it only on a create, in a dry run too |
 | M1 | **New in 0.17.0.** A Survey form written under a name `cotctl` still accepts but has replaced, on a Question or a `+table` column, as in [file mode](#migration-diagnostics) (WARN). It runs ahead of S3 and S4, on the file as written |
 | M2 | **New in 0.17.0.** A Survey form a later version no longer accepts, with the same pointer (FAIL). No form is removed yet |
 | S7 | **New in 0.16.0.** A PropertyType schema node `key` the backend refuses when it creates the node — shorter than 3 or longer than 50 characters, or outside `^[a-z][a-z0-9_]*$` — and a `key` longer than 62 minus the length of the type's `code`, which the backend refuses on every write of the type (WARN). The apply refuses them before sending anything; see [apply](./apply.md#properties-and-propertytypes) |
 | S8 | **New in 0.18.0.** A PropertyType `arrayMin` or `arrayMax` the backend refuses when it creates the node — on a node without `isArray: true`, or an `arrayMax` of 1 or less — and an `arrayMin` above its `arrayMax` (WARN). `validate` cannot tell a new node from a stored one; the apply refuses such a bound on a node it creates and on a stored node whose bound the update changes. A bound that is not a whole number, or is negative, fails `S3` |
 | S9 | **New in 0.18.0.** A PropertyType, Property or JobTitle without `display` (WARN). The backend requires it to create one, and an update that leaves it out keeps the stored one; `validate` cannot tell the two apart, and the apply refuses only a create without it. It used to fail `S3` |
-| S10 | **New in 0.18.0.** A Workflow bot's `CCJS` or `ESMCode` stage whose `data.src` contains `\|`, on a bot that runs on COTLang v2 (WARN) — see [Network & code](../workflow-bots/network-and-code.md#esmcode) |
-| S11 | **New in 0.18.0.** A Workflow bot whose `maxIterations` is above 10000, the most the webclient's bot builder saves (WARN). The apply refuses it unless the bot already stores that value |
+| S10 | **New in 0.18.0.** A `CCJS` or `ESMCode` stage whose `data.src` contains a `\|` (WARN) — in a Workflow's bots, and since 0.19.0 in a Routine's, an SLA's, a Schedule's and a Bot's — unless the bot's `version` selects COTLang v3 (`"v3"`, `"3"` or `3`). A bot that leaves `version` out is warned of: `validate` does not read the stored one. COTLang v2 reads that `src` through COTLang, and a `\|` outside parentheses or brackets empties it; the check fires on any `\|`. Skipping v3 does not make a v3 bot safe: v3 leaves the `src` of a `CCJS` or `ESMCode` stage as written, and still parses the `src` of any other stage, which this check does not look at. See [Network & code](../workflow-bots/network-and-code.md#esmcode) |
+| S11 | **New in 0.18.0.** A bot whose `maxIterations` is above 10000, the most the webclient's bot builder saves (WARN) — on a Workflow, and since 0.19.0 on a Routine, an SLA, a Schedule or a Bot too. The apply refuses it unless the bot already stores that value |
+| S12 | **New in 0.19.0.** A Schedule whose `cron` is not a UNIX cron of 5 fields — a Quartz expression of 6 or 7 fields included — or does not parse in its `cronTimeZone` (FAIL). The dry run and the apply refuse it with the same check. See [Schedules](../resources/schedules.md#cron-and-timezone) |
+| S13 | **New in 0.19.0.** A PropertyType tag the server stores in another form — lowercase snake_case without accents, so `Ventas 2024` is stored as `ventas_2024` — or keeps once because it repeats an earlier one (WARN). A tag list the server would refuse fails `S3`. Tags are stored on a backend `release-5.13.8` or later; see [PropertyTypes](../resources/property-types.md) |
+| S14 | **New in 0.19.0.** A bot's `FCEach`, `FCEachBulk` or `FCSwitchAll` stage whose body leads back to it, so each return runs it again nested in its own body until a pass takes another outcome or `maxIterations` stops the run (WARN) — on a Workflow, a Routine, an SLA, a Schedule or a Bot. The dry run and the apply do not make this check |
+| S15 | **New in 0.19.0.** A Routine whose `body.version` is not `"v1"`, `"v2"` or `"v3"` — `"3"`, `3` and `"2"` included (WARN). The Routine API refuses such a value on a create and on an update that introduces it, and the dry run and the apply refuse it then with exit `2`; a Routine that already stores it keeps it. `validate` reads nothing stored, so it only warns, with `--remote` too, naming the value to write instead. See [Routines](../resources/routines.md) |
+| S16 | **New in 0.19.0.** A Workflow transition that writes `requiredSurvey: null` and leaves `canChange` out, in a `partial: true` fragment too (WARN). The update keeps the stored `canChange`, which `validate` does not read: over a stored `survey` gate that has a Survey, every dry run and the apply refuse it before anything is written. Write `canChange` beside it — `manual` or `none` |
 
 And **cross-reference checks**, across files — this is what catches a property pointing at a property type that doesn't exist:
 
@@ -217,11 +230,12 @@ And **cross-reference checks**, across files — this is what catches a property
 | X1 | warn | Each permission code with a `:` that an AccessRole grants has an AccessRole of its own in the directory, one that grants it alone, as `workflows scaffold` writes them. Since 0.18.0 it finds that AccessRole by what it grants, not by its name |
 | X2 | warn | `Property.propertyType` references a PropertyType the directory declares (FAIL before 0.18.0) |
 | X3 | warn | Workflow state machine PropertyType references are declared in the directory — `propertyType`, `asset.propertyType`, and since 0.12.0 each `cardLabels` slot and every entry of `allowedExtensions` (FAIL before 0.18.0) |
-| X4 | warn | Workflow `states[].property` references a Property the directory declares (FAIL before 0.18.0) |
+| X4 | warn / fail | Workflow `states[].property` references a Property the directory declares (FAIL before 0.18.0). Since 0.19.0 a State on a Property the directory declares under another PropertyType than its state machine's `propertyType`, or with `isActive: false`, **fails**, as the dry run of `apply --dir` refuses it when it would create the State. This check reads nothing stored, so it also fails a State the server already holds on such a Property: validate that Workflow with `--remote`, where `R5` takes both checks over and `X4` stays a warn or a pass |
 | X5 | warn | The state machine `initialState` references a Property the directory declares (FAIL before 0.18.0) |
 | X6 | warn | Each Workflow permission code is granted by an AccessRole of the directory. Since 0.18.0 it compares the codes the AccessRoles grant, not their names; an AccessRole on the server may still grant it, which `--remote` checks (`R8`) |
 | X7 | warn | **New in 0.14.0.** Each Survey a Workflow names — a StartForm's `requiredSurvey.surveyCode`, a transition's `requiredSurvey`, a state's `surveyTriggers[].survey` — is among the directory's Surveys. A WARN, not a FAIL, because it may already exist on the server; the apply's `--dry-run` looks it up there and refuses the workflow before its first write when it's missing, and so does `--remote` (R3) |
 | X8 | fail | **New in 0.18.0.** A reference to a Property that an earlier file or document of the directory sets `isActive: false` — a `COTProperty` in a later Property, or a JobTitle's `elements` — which `apply --dir` and its dry run refuse. It matches by `code`, under a node a PropertyType of the directory declares; `--remote` reads the rest (`R7`) |
+| X9 | fail | **New in 0.19.0.** Each list a Property writes under an active node of a PropertyType the directory declares, of any `basicType`, holds at least the node's `arrayMin` items and at most its `arrayMax`, as the server and the dry run of `apply --dir` require. Offline, `validate` cannot tell a create from an update, so it reads every Property as a write that sends its `schemaInstance`: an exported `[]` under `arrayMin` fails too, which the dry run of its re-apply only warns about. With `--remote`, `R12` replaces it |
 
 <div className="alert alert--warning">
 
@@ -243,6 +257,20 @@ Related, in the same release: `validate --dir` now resolves `file://` references
 Under `--json`, a few files that passed can now be a WARN: a Survey that writes a key `filters[]`, a `personFilter` or `options[]` does not take, a simplified `button` on a stage other than `onPlay`, or a raw `button` on `exec.filter`; an `exec` stage `cotctl` does not know, such as `onplay`; a Survey whose `exec` draws one of the 0.18.0 warnings (`S4`); and a Workflow whose bots draw **S10** — a `|` in a `CCJS` or `ESMCode` stage's `src`, see [Network & code](../workflow-bots/network-and-code.md#esmcode) — or **S11**, a `maxIterations` above `10000`. No exit code changes for them.
 
 **Changed in 0.17.0 — a file that passed can now be a WARN.** A Survey that writes a legacy form gets an `M1` issue per form, so `summary` counts the file under `warn` where it counted a `pass`. The exit code does not change. Under `--json`, the `subtype: long_text` warning and the advice to drop `hint` or `api` when `help` or `source` is also set come as `M1` issues with a `note`, where they were `S4` issues.
+
+</div>
+
+<div className="alert alert--warning">
+
+<a id="changed-in-0190"></a>
+
+**Changed in 0.19.0 — what fails and what only warns in a directory.**
+
+- **A `Routine`, `Sla`, `Schedule`, `Bot` or `Webhook` file passes when it is valid**, where it failed as an unrecognized kind with exit `1`. A Schedule whose `cron` is not a 5-field UNIX cron fails `S12`, as the dry run refuses it.
+- **A document with no `kind` is a WARN, skipped**, as `apply --dir` skips it, where it failed the run. A `kind` `cotctl` does not know still fails, now naming the kind it most likely meant.
+- **A Workflow transition the webclient's state editor does not save fails `S3`** — a `target` that is not an active State of its state machine, or a `canChange: survey` with no `requiredSurvey` — where `validate` passed it with exit `0`. See [Transitions](../resources/workflows.md#transitions).
+- **`X4` can fail, and `X9` fails a list outside its node's bounds** — a State on a Property the directory declares under another PropertyType or with `isActive: false`, and a Property list longer than `arrayMax` or shorter than `arrayMin`. Both exited `0` before, and the apply refused them.
+- **Under `--json`, a file that passed can be a WARN** for `S13`, `S14`, `S15` or `S16`, which changes `summary`, never the exit code. A script that matched `"kind": "Unknown"` for one of the five kinds, or `missing "kind" field`, reads the kind's own name and `no "kind" field`.
 
 </div>
 
