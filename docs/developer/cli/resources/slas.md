@@ -4,7 +4,7 @@ sidebar_label: SLAs
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/commands/slas.ts, src/schemas/sla.schema.ts, src/resources/sla.resource.ts, docs/slas/ @ 181697b5 (2026-11-28) -->
+<!-- source: repositories/cotctl/src/commands/slas.ts, src/schemas/sla.schema.ts, src/resources/sla.resource.ts, docs/slas/ @ a589a955 (2026-12-18); COTLang engines: backend-monorepo release-5.13.8 -->
 
 An **SLA** (Service Level Agreement) is a timed escalation rule attached to one state machine inside a [workflow](./workflows.md). It defines a window that **opens** when a task enters certain states, **closes** when the task reaches certain other states, and — if the window **expires** before closing — **fires an automation** (`pb`) to escalate. "Notify the manager if a purchase order sits in review for more than 24 hours" is a textbook SLA.
 
@@ -72,55 +72,47 @@ pb:                                # runs when the window expires
 | `end` | Yes | The closing condition (same shape as `start`) |
 | `data` | Yes | The time window (see below) |
 | `pb` | Yes | The automation that fires on expiry — same shape as bots in [workflows](./workflows.md) |
-| `pb.version` | No | The ParametrizedBot engine version. **Read the section below before leaving it out** |
+| `pb.version` | No | The COTLang engine the automation runs on. Defaults to `v3` on create — see [`pb.version`: the COTLang engine](#pbversion-the-cotlang-engine) |
 | `description` | No | Written on create, and on update where the backend supports it — see [Updating an SLA](#updating-an-sla) |
 
-## `pb.version`: pin it, especially on an SLA you did not create
+## `pb.version`: the COTLang engine
 
-An SLA's automation runs on a ParametrizedBot **engine version**, declared as `pb.version`. It decides one thing that matters a great deal: whether COTLang expressions in a stage's `data` — `$VALUE#...`, `$INPUT#...` — are resolved at all.
+An SLA's automation runs on one of two COTLang engines, and `pb.version` selects it: `"v3"`, `"3"` or `3` runs COTLang v3, and any other value — or none — runs COTLang v2, the default engine. `"v1"`, `"1"` or `1` also makes the runner read `pb` in an older format, a `config` map, so a `pb` with only `stages` stops with `Body not found`. It is the engine's version, not a bot type's: each stage's own `version` is the version of its bot type.
 
 ```yaml
 pb:
-  version: "v3"          # pin it
+  version: "v3"          # the engine: "v3" or 3 runs COTLang v3; any other value, or none, COTLang v2
   start: send_alert
   stages:
     - key: send_alert
       name: PBMessage
-      version: "2.2.0"   # the bot's version — pb.version above is the engine's
-      data:
-        content: "Overdue since $VALUE#task.startDate"
-        contentType: "text/plain"
-        sentBy: "6a000000000000000000beef"
-        channelIds:
-          - "6a000000000000000000abcd"
-      next:
-        SUCCESS: ""
-        ERROR: notify_failure
-    - key: notify_failure          # the error path of the stage above
-      name: PBMessage
-      version: "2.2.0"
-      data:
-        content: "The overdue-task SLA could not send its alert"
-        contentType: "text/plain"
-        sentBy: "6a000000000000000000beef"
-        channelIds:
-          - "6a000000000000000000fa11"       # a channel the team watches
-      next:
-        SUCCESS: ""
-        ERROR: ""                  # the handling stage ends the run either way
+      version: "2.2.0"   # the bot type's version, not the engine's
+      # data, next…
 ```
 
 **On create**, `cotctl` defaults `pb.version` to `v3` when you omit it. **On update, it leaves the server's value alone.** A YAML that omits the key — or carries it as `null` or an empty string — does not change the engine the SLA is already running on.
 
+The two engines differ in what they resolve in a stage's `data` and in which characters break a plain text there. Pick the engine your stages need; [COTLang](./workflows/cotlang.md) has the full rules.
+
+| In a stage's `data` | COTLang v2 | COTLang v3 |
+|---|---|---|
+| `$VALUE#<key>` | Resolved. In an SLA it reads only `taskGroupId`, `taskId` and `channelId`: the ids, not the Task, its TaskGroup or its Channel | Resolved, from the same three ids |
+| `$INPUT#…` | Not a command: the text stays as written | Always throws in an SLA, so the stage fails unless the expression is wrapped in `$IFNULL` |
+| `=` | Plain text | A parse error, which fails the stage: `a=b`, `?a=b` |
+| `#` | Separates a command's arguments; plain text anywhere else | Separates a command's arguments; anywhere else a parse error, as in `Issue #5` |
+| `\|` | In a value that is not a command, a `\|` outside parentheses or brackets reads the value as a path: `a\|b` resolves to `undefined` | The pipe operator: `a\|b` resolves to `undefined` |
+| `)` and `]` | One that closes nothing crashes the engine (`Hola :)`), and the run fails without any per-stage result; a closed pair stays as written (`see [x]`) | A parse error: `Hola :)`, `see [x]` |
+| Escaping | None | A backslash before the character, or a raw literal between triple backticks |
+
+`data.time`, the SLA's time window, is not COTLang on either engine: its `|` separates the unit from the value.
+
 <div className="alert alert--warning">
 
-**Changed in 0.11.0, and it is easy to miss because nothing fails.** `slas apply` used to force `v3` on every update, which quietly normalised SLAs created outside `cotctl` onto the modern engine. It no longer does.
+**Changed in 0.11.0: an update no longer moves an SLA to v3.** `slas apply` used to force `v3` on every update, which quietly moved SLAs created outside `cotctl` — in the webclient or by an older tool — onto COTLang v3. It no longer does: those SLAs stay on whatever engine they have, commonly v2.
 
-**Who this affects:** anyone who relied on an apply to upgrade SLAs that were created in the webclient or by an older tool. Those SLAs stay on whatever engine they have — commonly V2.
+**Corrected in 0.19.0:** this page used to say that COTLang v2 leaves a `$VALUE#…` in a stage's `data` unresolved. Both engines resolve it; what they differ in is the table above. Moving an SLA to v3 for `$VALUE#…` buys nothing, and a stage whose plain text holds an `=`, a `#` or a parenthesis can start failing on v3.
 
-**Why it matters:** under V2, a COTLang expression in a stage's `data` is **not resolved**, and nothing reports an error. The bot fires, the message goes out, and the placeholder is what the recipient reads.
-
-**What to do:** write `version: "v3"` explicitly in the `pb` block. An explicit value was never overwritten by `apply`, on create or on update, and still is not.
+**To choose the engine**, write `version` explicitly in the `pb` block. An explicit value was never overwritten by `apply`, on create or on update, and still is not.
 
 </div>
 
@@ -154,8 +146,10 @@ What changed in 0.18.0:
 - **`description` is written on update**, where the backend supports it. The warning that the change was dropped is gone; on an older backend, which still drops it, the apply says so. To keep the stored `description`, write it in the YAML as stored.
 - **The SLA is found by its `code`, a deactivated one too**, where the backend supports it. An SLA code is unique in the Company, so a YAML that names an SLA under another state machine than its own is refused, with exit `2` before any write — it used to be taken for a new SLA, which the server then refused as a duplicate, with exit `1` after the writes before it. Point `stateMachine` back at the state machine that holds the SLA. To move it, create it under the new state machine with another `code`, and deactivate the old one.
 - **Where the backend supports it, the server reports the changes an update made**, with its warnings and side effects, in the result and in `--json`; `--dry-run` asks the server to validate the update, and otherwise shows `cotctl`'s own preview.
-- **Where the backend supports it, a write that finds the SLA changed since `cotctl` read it saves nothing** (`VERSION_MISMATCH`, exit `1`), once an answer of the run has announced the check. The first SLA update of a `slas apply` run is not checked, nor is an update that reorders `pb.stages`.
+- **Where the backend supports it, an update that finds the SLA changed since `cotctl` read it is refused and writes nothing** (`VERSION_MISMATCH`, exit `1`), once an answer of the run has announced the check; what the apply wrote before it stays. The first SLA update of a `slas apply` run is not checked, nor is an update that reorders `pb.stages`.
 - **A YAML that reorders `pb.stages` is still written as on older backends**, the only way that writes an order, with a warning saying so — moving a stage, or putting a new one before a stored one, reorders; removing a stage or adding one at the end does not. Such an update carries no server-reported changes, its `--dry-run` is `cotctl`'s own preview, and the write is not checked against the SLA `cotctl` read.
+
+Since 0.19.0, on an SLA the YAML reactivates, the `VERSION_MISMATCH` check usually refuses before the reactivation, and otherwise after it: the SLA then stays reactivated, and the error ends with `Before that, the SLA was reactivated.`
 
 ## Activating and deactivating
 
@@ -199,7 +193,7 @@ cotctl slas apply -f sla.yaml -y --json            # one JSON object per SLA (0.
 
 `get` and `export` find the SLA **by its code alone** (0.18.0+): without `--state-machine` they look it up among the state machines of the workflows, the active workflows first, then the inactive ones. Before 0.18.0 they required `--state-machine <smCode>`, which still names the state machine. `apply` reads the SM from each document's `stateMachine` field and takes `-f/--file` (required), `--dry-run`, `-y/--yes`, `--allow-script-bots` (for a `PBScript`, `CCJS` or `ESMCode` stage) and, new in 0.18.0, `--json`, which prints one JSON object per SLA on stdout, errors included, as `schedules apply --json` does; it handles multi-document files. When the same SM code exists in more than one workflow, add `--task-group <workflow>` to disambiguate — `cotctl` will tell you when it's needed.
 
-`--task-group <workflow>` also narrows the lookup of `get` and `export` to that workflow. On `slas list` without `--state-machine` it used to be ignored; since 0.18.0 it lists only the SLAs of the workflow it names — none, still with exit `0`, when it names no active workflow. `slas list --all`, `get` and `export` find a deactivated SLA where the server lists them, and the export writes it with `isActive: false`, so its YAML applies again.
+`--task-group <workflow>` also narrows the lookup of `get` and `export` to that workflow. On `slas list` without `--state-machine` it used to be ignored; since 0.18.0 it lists only the SLAs of the workflow it names — none, still with exit `0`, when it names no active workflow. Since 0.19.0 that empty list comes with a line on stderr: that the workflow is inactive, and `--state-machine <smCode>` lists the SLAs of one of its state machines, or that no workflow has that code. The exit code is still `0`, and `--json` still prints `[]`. `slas list --all`, `get` and `export` find a deactivated SLA where the server lists them, and the export writes it with `isActive: false`, so its YAML applies again.
 
 <div className="alert alert--warning">
 
