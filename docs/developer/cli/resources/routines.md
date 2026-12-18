@@ -4,7 +4,7 @@ sidebar_label: Routines
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/commands/routines.ts, src/schemas/routine.schema.ts, src/resources/pbscript.resource.ts, docs/routines/ @ a9168d68 (2026-10-23) -->
+<!-- source: repositories/cotctl/src/commands/routines.ts, src/schemas/routine.schema.ts, src/resources/pbscript.resource.ts, src/lib/validate-bot-versions.ts, src/lib/script-src-pipe.ts, docs/routines/ @ d49bd6bf (2026-12-17); apply paths and PBScript codes: src/commands/apply.ts, src/lib/{apply-helpers,kind-applier,directory-applier,offline-checks}.ts @ a589a955 (2026-12-18); backend: repositories/backend-monorepo/packages/svc-scheduler-process/svc-scheduler-process/src/worker-context/parametrizedBots/{pb.controller.ts,engine/IterationContext.ts,engine/cotlang.v2/value.parser.ts}, repositories/backend-monorepo/packages/svc-core/server/api/v2/pbscript/processors/joi-pbscript-model.ts, repositories/backend-monorepo/packages/lib-cotlang/src/functions/functions.main.ts @ 5e8eca2ea3 (release-5.13.8) -->
 
 A **routine** (a PBScript, or *rutina*) is a reusable automation promoted to a first-class resource. It's the same automation graph you'd embed inline in a workflow — a `start` stage and a list of `stages[]` — but with its own `code`, `display`, and declared inputs, living in its own collection. Once a routine exists, any [bot](./bots.md), [SLA](./slas.md), or [schedule](./schedules.md) can invoke it from a stage by referencing its `code`. Think of routines as the shared library layer of the automation model.
 
@@ -53,11 +53,11 @@ body:
 | `type` | No | `normal` (default), `network`, or `flowcontrol` |
 | `isActive` | No | Defaults to `true` on create; an update that omits it keeps the stored value. Soft-delete by re-applying the export with `isActive: false` |
 | `dataType` | No | Declared inputs the routine accepts (see below) |
-| `body` | Yes | The automation graph — same shape as bots embedded in [workflows](./workflows.md) |
+| `body` | Yes | The automation graph — same shape as bots embedded in [workflows](./workflows.md). `body.version` picks the [COTLang engine](#the-engine-bodyversion) |
 
 ## Declared inputs: `dataType`
 
-A routine can declare the inputs it expects. Each entry names a `key` (referenced inside the graph as `$INPUT#<key>`), a `display`, and whether it's `required`:
+A routine can declare the inputs it expects. Each entry names a `key`, a `display`, and whether it's `required`. A stage reads an input with the COTLang expression **`$VALUE#<key>`**, which both engines resolve, whether the routine runs through the API — [`cotctl routines test`](../commands/routines-test.md) included — or from another bot's `PBScript` stage:
 
 ```yaml
 dataType:
@@ -69,7 +69,30 @@ dataType:
     required: false
 ```
 
-These are documentation-and-contract only — `cotctl` doesn't check that the graph actually consumes them, and it won't resolve `$INPUT#...` expressions for you. They fail at runtime if misspelled, not at apply time.
+A whole value such as `"$VALUE#monto"` resolves to the input as the caller passed it. Neither engine resolves a reference written inside a text, though: to put an input in a message, build the text with `$JOIN#<separator>#…` and write the `$VALUE` nested in it in parentheses:
+
+```yaml
+    - key: send
+      name: PBMessage
+      version: "2.2.0"
+      data:
+        content: "$JOIN# #Monto a evaluar:#($VALUE#monto)"   # the input "monto", inside a text
+        contentType: "text/plain"
+        sentBy: "6a000000000000000000beef"
+        channelIds:
+          - "6a000000000000000000abcd"
+      next:
+        SUCCESS: ""
+        ERROR: notify_failure
+```
+
+<div className="alert alert--warning">
+
+**Read an input with `$VALUE#<key>`, not `$INPUT#<key>`.** These docs and the `cotctl-routines` Skill taught `$INPUT#<key>` up to 0.18.0, and it reads nothing: COTLang v2, the default engine, has no `$INPUT` and leaves the text as written, and COTLang v3 takes `$INPUT` only with two or three arguments, so the run fails with `Error: Unknown $INPUT format`, which no `ERROR` branch catches. A routine written that way reads its input once each standalone `$INPUT#<key>` becomes `$VALUE#<key>`, and each one inside a text becomes a `$JOIN#…` as above. See [COTLang](./workflows/cotlang.md) for the rest of the syntax.
+
+</div>
+
+`cotctl` doesn't check that the graph reads the inputs it declares, and doesn't resolve `$VALUE#…` for you: a misspelt key resolves to nothing at run time, and the stage goes on without the value. Since 0.19.0, `cotctl routines test` warns of a `--context` that lacks an input the routine marks `required`, and `--fail-on-checks` refuses the launch — see [The checks before the launch](../commands/routines-test.md#the-checks-before-the-launch).
 
 On an update, each input is matched with the stored input of the same `key`, wherever you place it, and keeps the fields it omits — an input that omits `required` keeps its stored value. An input with no stored match is sent with `required: false` when it omits it. `dataType: []` removes every input.
 
@@ -85,7 +108,31 @@ What happens to an input with no stored match, or one that moved, depends on the
 - **`data`** — an opaque payload passed straight through. `cotctl` does **not** rewrite ObjectIds or resolve COTLang expressions (`$INPUT#`, `$VALUE#`, `$OUTPUT#`) inside it — provide them exactly as the runtime expects.
 - **`next`** — a map from branch name to the next stage's `key`. The empty string `""` is a valid terminal branch.
 
-`body.start` names the entry stage. `body.maxIterations` (default `100`) caps how many transitions run — a safety net against loops. Since 0.18.0 the dry run and the apply refuse, with exit `2` before anything is sent, a `maxIterations` above what the webclient's bot builder saves — `10000`, or the higher value the bot already stores — on every kind with a bot: Workflows, Routines, SLAs, Schedules and Bots. On a Workflow's bots `validate` warns of a value above `10000` (`S11`).
+`body.start` names the entry stage, and `body.version` the [engine](#the-engine-bodyversion) its stages run on. `body.maxIterations` (default `100`) caps how many transitions run — a safety net against loops. Since 0.18.0 the dry run and the apply refuse, with exit `2` before anything is sent, a `maxIterations` above what the webclient's bot builder saves — `10000`, or the higher value the bot already stores — on every kind with a bot: Workflows, Routines, SLAs, Schedules and Bots. `validate` warns of a value above `10000` (`S11`) — since 0.19.0 on the bots of a Routine, an SLA, a Schedule and a Bot too, not only a Workflow's.
+
+### The engine: `body.version` {#the-engine-bodyversion}
+
+`body.version` picks the COTLang engine the stages run on: `"v3"` runs COTLang v3, and `"v2"` — or no `version` — runs COTLang v2, the default. The Routine API stores only `"v1"`, `"v2"` and `"v3"`.
+
+**New in 0.19.0, the dry run and the apply refuse any other value** — `"3"`, `3` and `"2"` included — with exit `2` before anything is sent, on a create and on an update that changes the stored value, through `routines apply`, `apply -f` and `apply --dir`. Before, the server refused it, with exit `1`, in the apply of a create and in the dry run and the apply of an update, while the dry run of a create reported it with exit `0`. The refusal names the value to write instead:
+
+| Instead of | Write | Why |
+|---|---|---|
+| `"3"` or `3` | `"v3"` | The bot runner reads it as COTLang v3, and `"v3"` keeps that engine |
+| `"1"` | `"v3"` | It names an older bot format without stages, so no stage runs; with `"v3"` the stages start running, on COTLang v3 |
+| `"2"`, `2` or any other value | `"v2"` | The bot runner runs it on COTLang v2, and `"v2"` keeps that engine. The webclient's Routine builder lets you edit a `"v2"` routine's stages only after it moves it to `"v3"` |
+
+Do not write `"v1"` either, although the API stores it: it names the same older format, so the run fails with `Error: Body not found` before its first stage.
+
+- **An update of a routine that already stores such a value goes through, with a warning**, and leaves the value out of what it sends, since the API keeps a value an update leaves as it is. For a value that runs on COTLang v2, the warning asks you to leave it as it is: the builder opens it without moving it to `"v3"`, though the webclient cannot duplicate a routine that holds it; writing `"v2"` lets it be duplicated.
+- **An update whose `body.version` repeats the stored one doesn't send it**, `"v3"` included — the API reads `3` and `"3"` as the same value.
+- **An update that leaves `body.version` out keeps the stored value**, and over a stored `"1"` or `"v1"` the dry run and the apply warn and ask for `"v3"`.
+- **`cotctl validate` warns of a value the API refuses (`S15`)**, with `-f`, `--dir` and `--remote`, and the file still passes: it reads nothing stored, so it cannot tell a create from an update of a routine that already holds the value. Under `--json` it is an `S15` issue with `severity: warn`.
+- **`cotctl routines test` launches it**: the run endpoint takes any version.
+
+On COTLang v3 the v2-only rules about brackets and `|` in a stage's `data` no longer hold — see [COTLang](./workflows/cotlang.md).
+
+### Editing one stage
 
 To edit one stage without restating the whole `body`, apply a document with `partial: true` (0.14.0+) that names the routine's `code` and only that stage, by `key` — see [Partial documents](../commands/apply.md#partial-documents-partial-true). A partial routine that declares `dataType` is refused. Since 0.16.0 `cotctl` completes a partial document with the stored stages before sending it, so it takes the same route as any update, with the complete `body.stages`, and the refusals, the script gate and the unreachable-stage warning apply before either route is tried.
 
@@ -97,14 +144,13 @@ The default `PBEmail` and `PBMessage` never take that branch: they return `DEFAU
 
 The same renaming applies to any stage you pin to a version that reports on `ERROR` — `PBCreateTask` `"2.0.1"` and `PBChangeState` `"2.1.0"` among them: `DEFAULT` and `CREATED` become `SUCCESS`, and `NOT-CREATED` becomes `ERROR`. A `PBCreateTask` stage holding both `NOT-CREATED` and `ERROR` can keep only one of the two handlers. The pinned versions check the keys before the bot runs and refuse any other, so a stage that keeps an old key never runs its bot — and `cotctl validate` does not catch it.
 
-Prove both branches before production. Apply the routine to a testing company and run `cotctl routines test` twice — once as it is, once with the stage made to fail by a variant you apply only for that test (`PBEmail` `3.0.1` refuses a malformed address in `targets`, and `PBMessage` `2.2.0` a `channelIds` entry that is not an ObjectId, before sending anything) — then read each run with [`cotctl logs`](../commands/logs.md):
+Prove both branches before production, with [`cotctl routines test`](../commands/routines-test.md). Since 0.19.0, `routines test -f` runs the routine of a file as written, without saving it, so neither run needs an apply. Run it twice in a testing company — once as it is, and once with the stage made to fail, through an input or a `--context` value it reads, or a copy of the file changed only for the test (`PBEmail` `3.0.1` refuses a malformed address in `targets`, and `PBMessage` `2.2.0` a `channelIds` entry that is not an ObjectId, before sending anything). Have each run wait for its result and print each stage's status, in order:
 
 ```bash
-cotctl logs list --owner TEST --since 1h            # a test run carries no Routine code
-cotctl logs get <logId> --parts results --stdout    # each stage's status, in order
+cotctl routines test -f rutina.yaml -c acme --wait --stdout --parts results
 ```
 
-The failing run must show the stage with `status: ERROR` and the handler stage after it, and the handler's message must have arrived.
+The failing run must show the stage with `status: ERROR` and the handler stage after it, and the handler's message must have arrived. Its exit code is still `0`: the failing stage's `next.ERROR` routed the failure, which `--strict` would count as a failed run. A `PBScript` stage runs the routine stored under the code it names, never the file, and a file with a `PBScript`, `CCJS` or `ESMCode` stage needs `--allow-script-bots`, which runs those stages at once. `--dry-run` only prints the payload, so it proves neither branch. `--wait` needs backend `release-5.13.0` or later; on an older one, drop it and read each run with [`cotctl schedules logs`](./schedules.md) and the `TEST_` code the test printed.
 
 ### Invoking another routine
 
@@ -137,13 +183,25 @@ A `PBScript` stage takes `ERROR` only when the invoked routine returns no result
 
 <div className="alert alert--info">
 
-**Self-references validate clean on the *second* apply.** A brand-new routine that references its own `code` isn't in the catalog yet the first time you apply it, so you'll get a warning on that first pass. Apply again and it validates cleanly — the routine now exists. `cotctl` never blocks the create, so this is just noise on the first run.
+**A routine can call its own `code` from its first apply.** `routines apply`, `apply -f` and `apply --dir`, and their `--dry-run`, count the routine's own `code` as a known routine when they check its `PBScript` stages, so a self-reference passes on the create as on any update, with no warning.
+
+Any other code must name an active routine of the company, and which routines count depends on the path:
+
+- **`routines apply -f`** checks every document of the file before it writes any, against the routines stored when the run began. A routine that calls one an earlier document of the same file creates is refused (exit `2`), and nothing in the file is written.
+- **`apply -f`**, its `--dry-run`, and the preview it shows without `-y` check the same way, so they refuse that file too, and nothing is written.
+- **`apply -f -y`** shows no preview: it checks each document when its turn comes, against the routines stored by then, so a call to a routine an earlier document wrote passes.
+- **`apply --dir`**, its `--dry-run` and its preview count the routines that earlier documents of the directory apply, so that call passes there too.
+
+A refused document is not written, but with `-y` the documents before it in `apply -f` and `apply --dir` already are. `cotctl validate` does not check `PBScript` codes at all. The exception is [`routines test -f`](../commands/routines-test.md#testing-a-file--f): a stage that calls the file's own code runs the routine stored under that code, with a warning, and is refused when no active routine is stored under it.
 
 </div>
 
 ## Working with routines
 
 ```bash
+# Check offline (0.19.0+: validate reads Routine files)
+cotctl validate -f rutina.yaml
+
 # Read
 cotctl routines list                         # active, company-scoped (default)
 cotctl routines list --all                   # include inactive
@@ -157,8 +215,9 @@ cotctl routines apply -f rutina.yaml --dry-run
 cotctl routines apply -f rutina.yaml --dry-run --json   # one JSON line per routine, with the server's ops when it reports them
 cotctl routines apply -f rutina.yaml -y
 
-# Run for real
-cotctl routines test rutina_saludo_simple --context ctx.json
+# Run for real — see routines test
+cotctl routines test -f rutina.yaml --wait                  # the file, without saving it (0.19.0+)
+cotctl routines test rutina_saludo_simple --context ctx.json --wait
 ```
 
 `apply` takes `-f/--file` (required), `--dry-run`, `-y/--yes`, `-q/--quiet`, `--allow-script-bots` (required when the body has a `PBScript`, `CCJS` or `ESMCode` stage) and — new in 0.16.0 — `--json`, which prints one JSON object per routine on stdout, errors included, as `schedules apply --json` does. It handles multi-document files.
@@ -173,7 +232,9 @@ cotctl routines test rutina_saludo_simple --context ctx.json
 
 <div className="alert alert--warning">
 
-**`routines test` runs the routine for real.** There is no simulation mode: `test` executes the routine immediately with all its side effects (it posts messages, creates tasks, writes properties, fires webhooks). It always prints a warning banner, and without `-y` it makes you retype the routine's `code` to confirm. `--context <file>` supplies the input JSON; `--dry-run` prints the payload that would be sent without calling the backend — since 0.18.0 only the payload goes to stdout, so `| jq` reads it. A Ctrl-C at the confirmation exits `1` (0.18.0+). Reserve `-y` for CI and scripts. Inspect the run afterward with `cotctl schedules logs <TEST_...>` — the backend records each test as a schedule — or download its log with [`cotctl logs`](../commands/logs.md) `pull --schedule <TEST_...>`.
+**`routines test` runs the routine for real.** There is no simulation mode: `test` executes the routine immediately with all its side effects (it posts messages, creates tasks, writes properties, fires webhooks), as the user of the profile. It prints a warning banner naming that user — with an environment credential, or a profile that does not record its user, it says `the user this credential belongs to` — and without `-y` it makes you retype the routine's `code` to confirm. `--context` supplies the data the run receives; `--dry-run` launches nothing, though it reads the routine, and prints the payload on stdout, so `| jq` reads it. Reserve `-y` for a run a person has approved. The backend records each test as a Schedule with a `TEST_` code, which `--wait` (0.19.0+) follows to tell from its log whether the run failed; without it, read the run with `cotctl schedules logs <TEST_...>` or [`cotctl logs`](../commands/logs.md) `list --schedule <TEST_...>`.
+
+The full reference — `-f`, `--wait` and its exit codes `6`, `7` and `8`, the checks and `--fail-on-checks`, the limit of 3 tests in flight, `--context -` and `--json` — is on [routines test](../commands/routines-test.md).
 
 </div>
 
@@ -204,7 +265,7 @@ Since 0.18.0, where the backend supports it:
 - **An answer that should list the changes and does not is refused.** An update, or its dry run, answered without an `ops` list may come from a server that stored the body anyway, so nothing else is sent for that routine and the apply exits `1`; 0.16.0 and 0.17.0 warned and went on. Read the stored routine back with `routines get <code>` before re-running.
 - **`--json` carries the server's `warnings` and `effects`** next to `ops`, exactly as the server sent them, and the text dry run names each field an update changes; `apply --dir --dry-run` says what a routine update changes too.
 
-There's no delete endpoint, and no `cotctl routines logs` subcommand: to read what a routine did when it ran — the context it received, what each stage returned, its error — use [`cotctl logs`](../commands/logs.md), for example `cotctl logs pull --routine <code> --since 24h`.
+There's no delete endpoint, and no `cotctl routines logs` subcommand: to read what a routine did when it ran — its context as the run ended, what each stage returned, its error — use [`cotctl logs`](../commands/logs.md), for example `cotctl logs pull --routine <code> --since 24h`. A run of `cotctl routines test` carries no routine code, so `--routine` does not find it: use `--schedule` and the `TEST_` code the test printed.
 
 ## Apply order
 
@@ -212,6 +273,7 @@ In a directory apply, routines come **after** workflows and **before** SLAs and 
 
 ## See also
 
+- [routines test](../commands/routines-test.md) — running a routine, stored or from a file, and reading its result
 - [Bot types](./bot-types.md) — the catalog of stage types, and how to check versions before pinning
 - [Bots](./bots.md), [SLAs](./slas.md), [Schedules](./schedules.md) — the resources that invoke routines via `PBScript` stages
 - [Workflows](./workflows.md) — the full ParametrizedBot reference

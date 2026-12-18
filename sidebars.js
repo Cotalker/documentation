@@ -348,6 +348,7 @@ module.exports = {
             'developer/cli/commands/apply',
             'developer/cli/commands/export-import',
             'developer/cli/commands/scaffolding',
+            'developer/cli/commands/routines-test',
             'developer/cli/commands/logs',
             'developer/cli/commands/update',
             'developer/cli/commands/release-notes',
