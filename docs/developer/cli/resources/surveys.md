@@ -5,6 +5,7 @@ displayed_sidebar: developer
 ---
 
 <!-- source: repositories/cotctl/src/commands/surveys.ts, src/schemas/survey.schema.ts, docs/surveys/yaml-structure.md @ a9168d68 (2026-10-23) -->
+<!-- 0.19.0: permissions and permissionsV2, the bot_command tag, raw-format refusals, --legacy-replace, partial surveys — repositories/cotctl/src/lib/survey-permissions.ts, src/lib/validate-remote.ts, src/lib/survey-tags.ts, src/lib/survey-property-subtype.ts, src/validators/remote.validator.ts, src/transformers/shared.ts, src/lib/apply-helpers.ts @ a589a955 (2026-12-18) -->
 
 A **survey** is a form — the way Cotalker captures structured data from people. Surveys are usually the first resource partners learn to manage with `cotctl`, because they're self-contained and immediately useful. A survey is a `code`, a `name`, and a list of `questions`, and everything else — who can respond, conditional visibility, scoring, automation hooks — is layered on top of that spine.
 
@@ -40,7 +41,8 @@ questions:
 | `name` | Yes | Display name |
 | `isActive` | No | Defaults to `true` on create; an update that omits it keeps the stored value |
 | `nameTranslations` | No | `es` / `en` / `pt` / `fr` display-name translations |
-| `permissions` | No | AccessRole **names**, resolved to IDs on apply — who can respond |
+| `permissions` | No | AccessRole **names**, resolved to IDs on apply — who can respond. Each must name an active AccessRole (see [Permissions](#permissions)) |
+| `permissionsV2` | No | Permission **codes** — the strings AccessRoles grant, not AccessRole names — for who can respond. A code no active AccessRole grants is refused where the update writes the list (see [Permissions](#permissions)) |
 | `bounds` | No | Maps answers to task fields. **`cotctl` cannot set it** — the server's survey update doesn't store it, and `apply` warns (see [Logic & validation](./surveys/logic-and-validation.md#bounds-writing-answers-onto-the-task)) |
 | `src` | No | Scoring script (see [Logic & validation](./surveys/logic-and-validation.md)) |
 
@@ -153,6 +155,14 @@ questions:
 ```
 
 The merged survey is validated whole before anything is sent, on any backend. The marker never creates a survey, reads the simplified format only, and is refused together with `--legacy-replace`. `cotctl validate` checks the document alone; only `apply`, its `--dry-run` included, reads the stored survey it merges with. 0.14.0 to 0.17.0 refused the key on a survey with exit `2`, and **0.13.0 dropped it and applied the fragment as the whole survey**, deactivating every question it left out: check `cotctl --version` before applying a partial survey.
+
+### Permissions
+
+A survey has two lists of who can respond, and `cotctl` checks both against the company's **active** AccessRoles:
+
+- **`permissions` names AccessRoles.** The apply resolves each name to its ID among the active AccessRoles, and refuses one it does not find — misspelled, or an inactive role — with exit `2`, before anything is sent, `--dry-run` included. Names are case-sensitive. `--skip-remote-validation` skips this check.
+- **`permissionsV2` holds permission codes** — the strings AccessRoles grant, not AccessRole names. The server checks the whole list each time it writes it, and refuses a code no active AccessRole grants. `apply` and `surveys apply` refuse a code missing from the permission catalog with exit `2`, before anything is sent, `--dry-run` included, and since 0.19.0 also a code that only inactive AccessRoles grant. Since 0.19.0 they refuse either only when the update writes the list: a create, a change to the list, or an update that writes the whole survey (see [Applying safely](#applying-safely)). An update that leaves the list as stored goes through and warns of each such code, since the server keeps the stored list. The webclient's Admin > Surveys saves a survey by writing it whole, so it cannot save that survey either until the code leaves the list or an active AccessRole grants it. `--skip-remote-validation` skips this check. When the permission catalog cannot be read, an update that writes the list fails with exit `1`, and one that keeps it only warns.
+- **`cotctl validate --remote` checks both lists the same way** (0.19.0+), with `-f` and with `--dir`, and exits `1` where the apply would refuse them; a code kept as stored is a warning. With `--json` each result is a `remoteResults` entry with `"id": "R10"`. Under `--dir`, the directory's AccessRoles count as `apply --dir` leaves them: one it creates passes, one it leaves inactive fails, and a renamed one is found under its new name only. A `partial: true` survey is checked on the lists it writes. Without `--remote`, `validate` reads no AccessRole.
 
 ### Tags
 
