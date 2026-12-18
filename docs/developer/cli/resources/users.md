@@ -4,7 +4,7 @@ sidebar_label: Users
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/schemas/user.schema.ts, src/commands/users.ts, docs/users/apply-behavior.md @ 82e613d (2026-10-10) -->
+<!-- source: repositories/cotctl/src/schemas/user.schema.ts, src/commands/users.ts, docs/users/apply-behavior.md @ 82e613d (2026-10-10); src/lib/kinds.ts, src/lib/write-access.ts, src/lib/apply-helpers.ts, src/commands/users.ts @ a589a955 (2026-12-18) -->
 
 A **user** is a person in a company. Users are the most connected resource in Cotalker — each one references a [job title](./jobtitles.md), one or more [access roles](./roles.md), and can sit in an org-chart hierarchy with other users. Because of those dependencies, users are applied **last** (after job titles and roles exist).
 
@@ -121,10 +121,10 @@ To deactivate a user without deleting anything:
 cotctl users deactivate juan.perez@acme.com -c acme
 ```
 
-As everywhere in `cotctl`, exit codes are meaningful here: `0` success, `1` a runtime error (network, an API error, an unresolvable hierarchy email, or — since 0.14.0 — a pinned `id` the server fails to look up, reported as `Pre-apply checks could not run for …`), and `2` a pre-apply validation failure (bad YAML, an unknown job code, a reactivation without the flag, the password/notify-email conflict). One document that fails its pre-apply checks stops the whole batch before anything is sent.
+As everywhere in `cotctl`, exit codes are meaningful here: `0` success, `1` a runtime error (network, an API error, an unresolvable hierarchy email, or — since 0.14.0 — a pinned `id` the server fails to look up, reported as `Pre-apply checks could not run for …`; since 0.19.0, a token that cannot write Users, refused with `the token lacks admin-users-write, …` before anything is sent — see [Write permission](../commands/apply.md#write-permission)), and `2` a pre-apply validation failure (bad YAML, an unknown job code, a reactivation without the flag, the password/notify-email conflict). One document that fails its pre-apply checks stops the whole batch before anything is sent.
 
 ## See also
 
 - [Job titles](./jobtitles.md) — the `job` a user references (apply these first)
 - [Roles](./roles.md) — the `accessRoles` a user references
-- [apply](../commands/apply.md) — users are applied last
+- [apply](../commands/apply.md) — the order `apply --dir` follows: AccessRole, PropertyType, Property, JobTitle, Survey, Workflow, Routine, Sla, Schedule, User, Bot, Webhook
