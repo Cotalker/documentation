@@ -6,6 +6,7 @@ displayed_sidebar: developer
 
 <!-- source: repositories/cotctl/src/commands/{surveys,roles,property-types,properties,workflows,users,jobtitles,bots,bot-types,routines,schedules,slas}.ts @ 18d0110b (2026-11-04) -->
 <!-- 0.17.0: a table text column's max and taskExportPermissions on export — repositories/cotctl/src/transformers/simplified.transformer.ts, src/resources/workflow.resource.ts @ acc260a9 (2026-11-14) -->
+<!-- 0.19.0: the two workflows export warnings (literal text, `Warning: ` on stderr, exit 0, a target written by its id) — repositories/cotctl/src/resources/workflow.resource.ts, src/commands/workflows.ts, src/lib/warn.ts, src/lib/workflow-task-group.ts @ a589a955 (2026-12-18) -->
 <!-- 0.19.0: help '' on a simplified re-apply, integers past ±2^53, removed table columns, the workflows export warnings — repositories/cotctl/src/transformers/simplified.transformer.ts, src/lib/yaml-parse.ts, src/lib/table-column-removal.ts, src/resources/workflow.resource.ts @ a589a955 (2026-12-18) -->
 
 So far we've talked about pushing YAML *to* an environment. Just as often, you'll want to pull existing configuration *out* of one — to bring a customer's existing setup under version control, to copy a resource between environments, or simply to see how something is built. That round-trip — **export → edit → apply** — is one of the most useful patterns in `cotctl`.
@@ -128,7 +129,23 @@ Two consequences to plan for:
 
 **`properties export` writes Property references by code** (0.16.0). In a `COTProperty` node of `schemaInstance` it writes the `code` of the Property referenced, where it used to write its `_id`, so the export round-trips by code. An `_id` it cannot name — a deleted or deactivated Property's — stays, with a warning, and so does every reference under a node whose PropertyType is not active or cannot be found (an inactive one included, when the profile lacks `admin-properties-read`). Apply such an export with 0.16.0 or later: an older `cotctl` sends the code as written and the backend refuses it. An export taken before 0.16.0 still applies, and a script that reads ids out of an export now reads codes.
 
-**`workflows export`** writes `taskPaginationLimit` and `defaultSortBy` when the Workflow stores them (0.16.0), and `taskExportPermissions` (0.17.0); see [Workflows](../resources/workflows.md#who-may-export-tasks-taskexportpermissions). An export that carries `taskExportPermissions` is refused by `cotctl` 0.14.0 through 0.16.0 as an unrecognized root key, with exit `1`; earlier versions drop the key without a word.
+**`workflows export`** writes `taskPaginationLimit` and `defaultSortBy` when the Workflow stores them (0.16.0), and `taskExportPermissions` (0.17.0); see [Workflows](../resources/workflows.md#who-may-export-tasks-taskexportpermissions). An export that carries `taskExportPermissions` is refused by `cotctl` 0.14.0 through 0.16.0 as an unrecognized root key, with exit `1`; earlier versions drop the key without a word. Since 0.19.0 it also warns of two kinds of transition that a re-apply would not take as written. The export still succeeds: it writes the YAML, to stdout or to the `-o` file, and exits `0`. Each warning goes to stderr, prefixed `Warning: `, one per transition and case. In both, `<sm>` is the state machine's code, `<state>` the Property code of the state that holds the transition, and `<target>` the target as the YAML writes it. See [Workflows → Transitions](../resources/workflows.md#transitions) for the rules a transition is held to.
+
+**A transition to a state the export does not list.** The export writes the active states only, so the target of a transition to a deactivated state, or to one that is gone, has no code to be written by: it is written as the state's id, and `<target>` shows that id.
+
+```
+Warning: state machine "<sm>" state "<state>" next[target="<target>"] names no state this export lists — deactivated, or gone — so applying this YAML again is refused: remove the transition, or write that state's Property code and declare it with isActive: true.
+```
+
+`validate` and the apply refuse that YAML with exit `1`, before anything of the Workflow is written. Before you re-apply the export, remove the transition, or write the target state's Property code as its `target` and declare that state in the same state machine with `isActive: true`.
+
+**A survey gate stored without its Survey.** A transition whose stored `canChange` is `survey` alone and whose stored `requiredSurvey` is empty is written without `canChange`, since `canChange: survey` without a `requiredSurvey` is refused.
+
+```
+Warning: state machine "<sm>" state "<state>" next[target="<target>"] has canChange "survey" and no requiredSurvey, which the webclient's state editor asks for once survey is picked: the export leaves canChange out, so applying this YAML again keeps the gate as stored, except where it creates the state or the transition, or runs under --legacy-replace-workflows, which both write canChange manual; write requiredSurvey to give it its Survey.
+```
+
+A `canChange` the YAML leaves out keeps the stored one, so re-applying the export keeps the gate as stored, still without its Survey. Where the apply creates the state or the transition, or runs under `--legacy-replace-workflows`, it writes `canChange: manual` instead. To give the gate its Survey, write the transition's `requiredSurvey` before you re-apply.
 
 **`surveys export` writes a table text column's `max` unless it is 1000** (0.17.0), the default such a column is now sent with — 5000 included, which earlier versions left out. Re-applying an export made with 0.17.0, on a server without the 1000-character cap, keeps the column as stored; an export made with an earlier `cotctl`, applied with 0.17.0, lowers a column stored with 5000 to 1000 on its first apply. See [Question types → `table`](../resources/surveys/question-types.md#table--a-grid-of-repeating-rows).
 
