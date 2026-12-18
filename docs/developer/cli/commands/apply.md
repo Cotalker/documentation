@@ -173,6 +173,7 @@ The dry run is meant to reach the apply's verdict. Since **0.16.0** it refuses, 
 - **A Workflow whose state machines reference something that does not exist** — a `cardLabels` or `allowedExtensions` code, the state machine's `propertyType`, its asset's `propertyType`, a generic asset's `property`, or a State's `property`. It reports `PropertyType "<code>" not found` or `Property "<code>" not found` and exits `1`, for a Workflow the server has and for one it does not have yet. Under `apply --dir --dry-run`, a PropertyType or Property the same directory declares counts as present. When the dry run cannot read the Properties a state machine references, it says so in a warning and leaves the verdict to the apply.
 - **A Survey under `--skip-semantic-validation`** that the apply refuses when it builds the survey, such as a single-value `personFilter.jobs`: the dry run now reports that error with exit `2`.
 - **Properties and PropertyTypes** — see the next section.
+- **A document the token cannot write** (new in 0.19.0), with the apply's message and exit `1` — see [Write permission](#write-permission).
 
 **Since 0.17.0, every apply — `--dry-run` included — refuses a table's text column whose `min` is above its `max`**, with exit `2` before writing anything, naming the column. In the simplified format a column that leaves out `max` is compared with the 1000 it is sent with. `cotctl` used to send such a column, and the server stored it, but its `min` is never usable as written. A Survey exported as stored is refused whole when it holds one, even when the change being applied does not touch the table: lower that `min` first. `--skip-semantic-validation` turns the check off. See [Question types → `table`](../resources/surveys/question-types.md#table--a-grid-of-repeating-rows).
 
@@ -420,11 +421,51 @@ Directory apply is **idempotent** — re-running it is expected and safe:
 | State removed from a workflow YAML | **Blocked** — missing states are rejected |
 | Immutable field changed | **Blocked** — `code`/`nameCode` immutability enforced |
 
+## Write permission
+
+**New in 0.19.0.** Every apply — `apply -f`, `apply --dir` and each kind's own `apply`, `--dry-run` included — checks that the token may write a document before it writes anything, and refuses one it may not, with exit `1`. Before, the dry run announced `Would UPDATE` and exited `0` with a read-only ApiToken, and the apply then failed with a `403`. The message names the missing permission and what to do about it:
+
+```
+Error: my_survey: the token lacks admin-surveys-write, which this write needs. No AccessRole of its User grants it: ask an admin for one that does, or use another profile.
+```
+
+For an ApiToken that may carry its own list of permissions, the second sentence reads instead `The ApiToken is limited by its own list of permissions or by the AccessRoles of its User: use one without a list, whose User holds the permission.` `cotctl` reads what the token may do from the server once per credential and run, and a permission counts as held when the token holds it or one that grants it, as the server's permission tree decides.
+
+| Kind | Permission its write needs |
+|---|---|
+| `AccessRole` | `admin-accesscontrol-write` |
+| `PropertyType`, `Property` | `admin-properties-write` |
+| `JobTitle` | `admin-jobtitles-write` |
+| `Survey` | `admin-surveys-write` |
+| `Workflow` | `admin-groups-write` for its Group, `admin-workflows-write` for its TaskGroup and what hangs from it — see below |
+| `Routine` | `admin-pbscripts-write` |
+| `Sla` | `admin-slas-write`; deactivating one needs `admin-schedules-write` too, since it cancels the SLA's Schedules |
+| `Schedule` | `admin-schedules-write` to update one, where the backend enforces it (`release-5.13.6` or later); none to create one |
+| `User` | `admin-users-write` |
+| `Bot` | `admin-bots-write` |
+| `Webhook` | None |
+
+- **The check comes before the stored document is read**, so a document the token cannot write is refused even when it would change nothing — before 0.19.0 the dry run read `No changes` and the apply `unchanged`, both with exit `0`. Three checks wait for the stored document instead: the `admin-schedules-write` an SLA's deactivation adds, the one a Schedule's update needs, and a Workflow's. A Workflow needs `admin-groups-write` only when the apply creates its Group or changes it, and `admin-workflows-write` when the YAML declares the TaskGroup's fields, `isActive` or `stateMachines`. A new Workflow needs both, and one with nothing to write is refused only by a token that can write neither.
+- **`apply --dir` checks the whole directory first**, so a kind the token cannot write stops the run before any other kind is written, where the kinds before it used to be. `--continue-on-error` still applies the rest. The deactivation of an SLA and the update of a Schedule are checked when their turn comes.
+- **A Schedule update** is refused by the server, where it enforces the permission, and `cotctl` asks it before writing: the dry run does, and since 0.19.0 `-y` does too, when `cotctl` can read that the token lacks the permission — `schedules apply -y`, `apply -f -y` and `apply --dir -y` then write no Schedule of a file when the server refuses one of its updates, where `schedules apply -y` and `apply --dir -y` used to write the ones before it in the file. Creating a Schedule needs no permission, so neither the check of a whole directory nor `validate --remote` ever refuses one.
+- **Under `--json`** a refused document is a line with `"action": "would-error"` whose `error` has the type `WritePermission`, with the first missing `permission` and `limitedBy` (`user`, or `api-token-or-user` for an ApiToken that may carry its own list), where a `403` came as `ApplyError`.
+- **`validate --remote` makes the same check**, as `R9` — see [validate](./validate.md#write-permission-check). `validate` without `--remote` still needs no token: to check YAML with a read-only one, leave `--remote` out.
+
+<a id="write-check"></a>
+
+**When the token's permissions cannot be read, the run goes on** — and so it does when the stored Group that decides a Workflow's permission cannot be read. One warning says so, tagged with its cause — `network` when no answer came, `unexpected-shape` when the answer carried no JSON or no permissions, or `http-<status>` for an HTTP error other than `401` — and `apply -q` silences it:
+
+```
+Could not check whether this token can write (<reason>) [write-check: <cause>]. The run goes on, and the server still enforces its permissions: it may refuse a write that a preview announces.
+```
+
+Each read of what the token may write waits 10 seconds at most. A token the server rejects, or one that has expired, is not a reason to go on: the run fails with that error, as on any other request.
+
 ## A word on rate limits and permissions
 
 The backend rate-limits writes (roughly 20 per 5-second window). `cotctl` retries a `429` for you, up to three attempts with backoff, so you only need to space out calls when a batch is large enough to exhaust them.
 
-A `403` means the logged-in user lacks a permission the request needs — a Cotalker permissions matter, not a CLI one. How it reads depends on the kind: `API Error 403` for a Survey (usually the survey administration permission), an AccessRole, a PropertyType, a Property, a Workflow's group or task group, and a Routine or a Bot under `apply --dir`; `Forbidden (HTTP 403): <message>` for a JobTitle, a User, an SLA, a Schedule, a Webhook, a Workflow's state machines and states, and `bots apply` or `routines apply`; and `Attempted to modify a read-only field (path: …)` when the server refused a field `cotctl` sent — report that one as a bug. Since 0.14.0, reading a routine by its `code` also needs `admin-pbscripts-read` — see [Routines](../resources/routines.md).
+A `403` means the logged-in user lacks a permission the request needs — a Cotalker permissions matter, not a CLI one. Since 0.19.0 most of them are refused before anything is sent — see [Write permission](#write-permission) — so a `403` reaches you when the token's permissions could not be read, or for a permission that check does not cover. How it reads depends on the kind: `API Error 403` for a Survey (usually the survey administration permission), an AccessRole, a PropertyType, a Property, a Workflow's group or task group, and a Routine or a Bot under `apply -f` or `apply --dir`; `Forbidden (HTTP 403): <message>` for a JobTitle, a User, an SLA, a Schedule, a Webhook, a Workflow's state machines and states, and `bots apply` or `routines apply`; and `Attempted to modify a read-only field (path: …)` when the server refused a field `cotctl` sent — report that one as a bug. Since 0.14.0, reading a routine by its `code` also needs `admin-pbscripts-read` — see [Routines](../resources/routines.md).
 
 ## The standard loop
 
