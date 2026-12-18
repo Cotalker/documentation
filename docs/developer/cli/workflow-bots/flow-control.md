@@ -4,11 +4,19 @@ sidebar_label: Flow control
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/docs/workflows/bots/fc-*.md @ 18d0110b (2026-11-04) -->
+<!-- source: adapted from repositories/cotctl/docs/workflows/bots/fc-*.md @ 18d0110b (2026-11-04), whose examples use Mustache placeholders; S14: src/lib/routine-static-checks.ts, src/lib/offline-checks.ts @ a589a955 (2026-12-18) -->
 
 Flow-control bots (`FC*`) do not touch tasks or channels — they shape how the workflow itself runs: looping over arrays, branching on a value, and pausing. Use them instead of custom JavaScript whenever you can; the engine understands them natively and they generate proper subcontexts.
 
 A note on **subcontexts**: `FCEach`, `FCEachBulk` and `FCSwitchAll` each spawn a fresh child context per iteration/match. Inside a subcontext, the loop variable is available and results are merged back into the parent when the loop finishes.
+
+The examples below read the run's input with `$VALUE#<key>`. Which keys that input holds depends on what runs the bot, so a comment beside each says which one it assumes — see [What each engine resolves](../resources/workflows/cotlang.md#what-each-engine-resolves). A `{{…}}` placeholder is not COTLang: it reaches the bot as literal text, on both engines.
+
+## A container's body ends with an empty `next`
+
+The **body** of `FCEach`, `FCEachBulk` and `FCSwitchAll` is every stage their body branch leads to: `STEP` for `FCEach`, `BATCH` for `FCEachBulk`, and each `CASE_A`…`CASE_E` and `DEFAULT` for `FCSwitchAll`. End the body with an empty `next` (`""`), and continue the workflow from the container's `DONE`. No stage of the body should name the container in its `next`: that leads the body back to it.
+
+**New in 0.19.0:** `cotctl validate` warns of a container whose body leads back to it, as `S14`, on the bots of a Workflow, a Routine, an SLA, a Schedule and a Bot, with `-f` and with `--dir`. The document stays valid. `cotctl routines test` warns of it too, before it launches the Routine.
 
 ## FCEach
 
@@ -34,6 +42,7 @@ Gotchas:
 
 - Iterations run **serially** (`async.eachOfSeries`). For parallel batches use `FCEachBulk`.
 - The subcontext inherits the parent's `externalData` and adds `target → currentItem`.
+- End the `STEP` branch with an empty `next`, never with this stage — see [A container's body ends with an empty `next`](#a-containers-body-ends-with-an-empty-next).
 
 ## FCEachBulk
 
@@ -45,7 +54,7 @@ Key parameters: `sourceArray`, `targetVariable` (inside the subcontext resolves 
 - key: s_each
   name: FCEachBulk
   data:
-    sourceArray: "{{tasks}}"
+    sourceArray: "$VALUE#tasks"    # in a Routine whose dataType declares tasks
     targetVariable: "tasks"
     batchSize: 20
     interBatchDelay: 500
@@ -60,6 +69,7 @@ Gotchas:
 - **Item-level** errors (a row failing inside the batch bot) do **not** trigger `ERROR`. Only a **workflow-level** failure (a batch subcontext that could not execute) does.
 - `batchSize` is auto-clamped to ≤ 100 and `concurrency` to ≤ 10. The current implementation processes batches sequentially even when `concurrency > 1`.
 - Batch metrics are written to `externalData.bulkMetrics`.
+- End the `BATCH` branch with an empty `next`, never with this stage — see [A container's body ends with an empty `next`](#a-containers-body-ends-with-an-empty-next).
 
 ## FCIfElse
 
@@ -71,7 +81,7 @@ Key parameters: `left`, `right`, `operator` (`eq` default, `neq`, `gt`, `lt`, `g
 - key: s1
   name: FCIfElse
   data:
-    left: "{{answer.amount}}"
+    left: "$VALUE#amount"          # in a Routine whose dataType declares amount
     right: 100000
     operator: "gte"
   next:
@@ -112,7 +122,7 @@ Key parameters: `lexpression`, `rcaseA`…`rcaseE`, `operator` (`eq` default, `n
 - key: s1
   name: FCSwitchAll
   data:
-    lexpression: "{{answer.tags}}"
+    lexpression: "$VALUE#tag"      # in a Routine whose dataType declares tag
     rcaseA: "billing"
     rcaseB: "legal"
     rcaseC: "ops"
@@ -129,6 +139,7 @@ Gotchas:
 
 - Matching cases run **in series**, one subcontext at a time.
 - Only cases present in `next` are evaluated — always declare `DEFAULT`.
+- End each case's branch, and `DEFAULT`'s, with an empty `next`, never with this stage — see [A container's body ends with an empty `next`](#a-containers-body-ends-with-an-empty-next).
 
 ## FCSwitchOne
 
@@ -140,7 +151,7 @@ Key parameters: `lexpression`, `rcaseA`…`rcaseE`, `operator` (`eq` default, `n
 - key: s1
   name: FCSwitchOne
   data:
-    lexpression: "{{answer.priority}}"
+    lexpression: "$VALUE#priority" # in a Routine whose dataType declares priority
     rcaseA: "high"
     rcaseB: "medium"
     rcaseC: "low"
