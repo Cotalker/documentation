@@ -149,6 +149,10 @@ stateMachines:
           - target: po_rejected
             canChange: survey
             requiredSurvey: survey_rejection_reason
+      - property: po_approved      # every target is a state of this state machine
+        type: closed
+      - property: po_rejected
+        type: closed
 ```
 
 **The asset.** `asset.type` is `unique` or `generic`. A `generic` asset **must name its Property** in `asset.property` — one Property code, written as a one-entry list as `workflows export` writes it:
@@ -167,10 +171,29 @@ Each state corresponds to a [Property](./properties.md); a state the apply creat
 | `canChange` | Meaning |
 |---|---|
 | `manual` (default for a new transition) | A user triggers it from the task UI |
-| `survey` | The user must complete a survey first — set `requiredSurvey` to its code |
+| `survey` | The user must complete a survey first — set `requiredSurvey` to its code, which is required since 0.19.0 (see [Transitions](#transitions)) |
 | `none` | Only automation/system can trigger it (e.g. auto-closure) |
 
 State machines also support a `requiredSurvey` (a StartForm that gates task creation), and states support `subtask` and `surveyTriggers` slots — all of which can carry automation **bots**. Those slots have preserve/replace/delete rules you must understand before editing a live workflow; the [Merge semantics](./workflows/merge-semantics.md) page covers them — including `partial: true` (0.14.0+), which edits one state, transition or bot stage without restating the rest.
+
+### Transitions
+
+**New in 0.19.0.** A transition is held to what the webclient's state editor lets you save:
+
+- **Its `target` is a state of the same state machine** — the `property` of one of the states that state machine declares. A code no Property has, or a Property none of its states holds, is refused with `Transition target "<code>" is not a state of its state machine: write one of its states[].property`, and the message adds that a deactivated state must be declared with `isActive: true` to be a target. A state the same YAML declares `isActive: false` is no target either: `Transition target "<code>" is a state this YAML deactivates (…), and a transition must reach an active state`. To deactivate a state, remove the transitions to it in the same document.
+- **`canChange: survey` names its Survey.** A survey gate whose `requiredSurvey` is left out, empty or `null` is refused with `Transition to "<code>" has canChange "survey" and no requiredSurvey: write the code of the Survey that gates it`.
+
+`validate -f` and `validate --dir` fail both (`S3` under `--json`), and `workflows apply`, `apply -f` and `apply --dir` refuse them, `--dry-run` included, with exit `1` before anything of the Workflow is written — see [validate](../commands/validate.md#schema-checks). Earlier versions passed both with exit `0` in `validate`. The apply sent such a target as written, which the server refused after the writes before it — with `next smStates not found` when the target was a State's id — and stored a survey gate with no Survey. A transition to a deactivated state the YAML left out exited `2`, and one to a state the YAML deactivated exited `1`, as a state in use; both now exit `1` from the check above.
+
+**Clearing a transition's Survey.** `requiredSurvey: null` clears the stored Survey, while a `canChange` the YAML leaves out keeps the stored one. Over a stored survey gate that has a Survey, the two together would store the gate without it, so since 0.19.0 every dry run and the apply refuse that transition, with exit `1` before anything of the Workflow is written: `State machine "<sm>", state "<state>": Transition to "<code>" has canChange "survey" and no requiredSurvey: …`. Write `canChange` beside the `null`: `manual` or `none` drops the gate with its Survey. (`canChange: manual` alone keeps the stored Survey on the transition, since an omitted `requiredSurvey` keeps it.)
+
+- When the stored states cannot be read, such a transition is refused too, with exit `1`: `State machine "<sm>": could not check that the transitions that clear requiredSurvey leave no survey gate without one: …`.
+- A stored gate that already has no Survey is sent unchanged and exits `0`, and so does an apply under `--legacy-replace-workflows`, which sends the omitted `canChange` as `manual`.
+- `validate` does not read the stored gate: it warns of every such transition under `S16`, and the file still passes. Under `--json` each is a `warn` entry in the file's `issues`, and a file that otherwise passes counts as `warn` in `summary`.
+
+**Under `partial: true`**, `validate` checks the fragment alone, so it refuses only `canChange: survey` with `requiredSurvey: null`: a fragment's `target` may be a stored state it does not list, and its gate may keep the stored Survey. Every dry run and the apply check the fragment merged with the stored workflow, and refuse what the merge still lacks with exit `2` — see [When the merged document is refused](./workflows/merge-semantics.md#when-the-merged-document-is-refused).
+
+**What `workflows export` writes for them.** It lists the active states only, so it names on stderr each stored transition whose target is not among the states it writes — a deactivated state, or one that is gone — since applying that YAML again is refused. It leaves `canChange` out of a stored survey gate that has no Survey, with a warning, so re-applying the export keeps the gate as stored — except where the apply creates the state or the transition, or runs under `--legacy-replace-workflows`, which both write `canChange: manual`. Write the Survey's code in `requiredSurvey` to give the gate one.
 
 ### Card labels, task extensions and the default tab
 
