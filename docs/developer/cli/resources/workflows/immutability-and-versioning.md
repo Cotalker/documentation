@@ -5,8 +5,9 @@ displayed_sidebar: developer
 ---
 
 <!-- source: repositories/cotctl/docs/workflows/immutability.md, src/lib/validate-bot-versions.ts @ 82e613d (2026-10-10) -->
+<!-- 0.19.0 states, transitions and bot.version: repositories/cotctl/src/lib/apply-helpers.ts, src/lib/partial-workflow.ts, src/lib/workflow-activation.ts, src/schemas/workflow.schema.ts, src/lib/script-src-pipe.ts, src/lib/validate-bot-versions.ts @ a589a955 (2026-12-18); the two warnings for a state on a deactivated Property: src/lib/apply-helpers.ts (stateReactivatedOnDeactivatedProperty, stateLeftOnDeactivatedProperty, missingStateProperty, destructiveAwareSink) @ 36265e04 (2026-12-18); 0.18.0: src/lib/workflow-activation.ts @ release-0.18.0; server: backend-monorepo svc-scheduler-process pb.controller.ts, bot.v1.v2.adapter.ts, IterationContext.ts and svc-core sm-state.model.ts @ 5e8eca2ea3 -->
 
-Some parts of a workflow are structural: change them after tasks exist and you'd corrupt data, so Cotalker won't let you. This page lists what's frozen after creation, why states can never be removed, and the bot-version rules `cotctl` checks before an apply.
+Some parts of a workflow are structural: change them after tasks exist and you'd corrupt data, so Cotalker won't let you. This page lists what's frozen after creation, why states can never be removed, which Property a new state may take, and the bot-version rules `cotctl` checks before an apply.
 
 ## What's immutable after creation
 
@@ -37,6 +38,35 @@ No flag bypasses this — you must keep every existing active state in your YAML
 - **Deactivating a state still in use** stops the apply before any write, with exit `1`, naming each reference: a transition the YAML keeps, its state machine's `initialState`, an SLA that starts or ends in it, a public survey, or a Task in it. The transitions and `initialState` the same YAML removes do not count.
 - **A state the YAML would create with `isActive: false`** is refused with exit `2`, and so is any change of the flag on an older backend, which cannot write it.
 - **A deactivated state named without `isActive`** is refused by every apply, `--dry-run` included, with exit `2` before any write — earlier versions tried to create it again, which the server refused after the writes before it. Declare `isActive: true` to reactivate it, `isActive: false` to leave it as stored, or leave it out. A transition to a state that is deactivated and stays so is refused the same way.
+
+## The Property of a new state
+
+**New in 0.19.0.** The server creates a State only on an **active** Property of its state machine's `propertyType`. `workflows apply`, `apply -f` and `apply --dir` refuse a state they would create on any other Property before the prompt and before the Workflow's first write, with exit `1`, and the dry run reports the same refusal:
+
+- a Property of another PropertyType: `Property "<code>" is of PropertyType "<type>", not "<propertyType>", the PropertyType of StateMachine "<sm>": a State takes a Property of its state machine's PropertyType`;
+- a deactivated Property: `Property "<code>" is deactivated: the server creates a State only on an active Property`.
+
+Earlier versions passed both in the dry run with exit `0`, and the server refused the create once the apply had written what came before that state: exit `3` when the apply had created anything, `1` otherwise.
+
+Under `apply --dir`, a Property the same directory writes counts with the PropertyType its YAML gives it, and as deactivated when its YAML sets `isActive: false`. The dry run refuses such a state, and the apply stops at its preview, before any write; with `--yes`, which skips the preview, the refusal comes once the directory's PropertyTypes and Properties are written, before the Workflow. `validate --dir` fails it under `X4` when the directory declares that Property, and `validate -f --remote` and `validate --dir --remote` under `R5` — see [validate](../../commands/validate.md#remote-changed-in-0190). Offline, `X4` cannot read the stored states, so it also fails a state the server already holds on such a Property, which the apply keeps (below): validate that Workflow with `--remote`.
+
+**A state the server already holds keeps its Property**, of another PropertyType or deactivated, and is not refused. On a backend with the keyed update route (release-5.13.6 onward), an update of that state does not check its Property. The old route — taken on an older backend, under `COTCTL_LEGACY_PATCH`, or for an update the keyed route cannot carry, which the apply announces — checks it on every write of that state, so an apply that changes such a state fails there, after what it wrote before it: leave the state as it is.
+
+**A stored state that ends active on a deactivated Property draws a warning** from the dry run and the apply of `workflows apply`, `apply -f` and `apply --dir`, with or without `partial: true`. Which one depends on what the apply does with the state:
+
+- **The YAML reactivates it** — `isActive: true` on a state stored deactivated. `--quiet` does not drop this warning, since the reactivation is a write `cotctl` makes:
+
+  ```text
+  Workflow "<nameCode>": State "<code>" of StateMachine "<sm>" is reactivated on its Property "<code>", which is deactivated. The webclient cannot edit such a State until its Property is reactivated: reactivate the Property first, or declare `isActive: false` to leave the State deactivated.
+  ```
+
+- **It was already active and stays so.** `--quiet` drops this one:
+
+  ```text
+  Workflow "<nameCode>": State "<code>" of StateMachine "<sm>" is left active on its Property "<code>", which is deactivated. The webclient cannot edit such a State until its Property is reactivated: reactivate the Property first.
+  ```
+
+Both are printed on stderr; the exit code, `--json` and what is written do not change. `validate` prints neither.
 
 ## Deactivation guards
 

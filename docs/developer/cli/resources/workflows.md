@@ -6,6 +6,7 @@ displayed_sidebar: developer
 
 <!-- source: repositories/cotctl/src/commands/workflows.ts, src/schemas/workflow.schema.ts, src/resources/workflow.resource.ts (~208-221), docs/workflows/yaml-structure.md @ a9168d68 (2026-10-23) -->
 <!-- taskExportPermissions: repositories/cotctl/src/schemas/workflow.schema.ts, src/lib/apply-helpers.ts, src/lib/update-plan.ts, src/lib/dry-run-destructive.ts, docs/workflows/yaml-structure.md @ acc260a9 (2026-11-14) -->
+<!-- transitions and a new state's Property (0.19.0): repositories/cotctl/src/schemas/workflow.schema.ts, src/lib/offline-checks.ts, src/lib/apply-helpers.ts, src/lib/directory-validator.ts, src/resources/workflow.resource.ts @ a589a955 (2026-12-18); the warnings for a state on a deactivated Property: src/lib/apply-helpers.ts @ 36265e04 (2026-12-18); 0.18.0: src/resources/state-machine.resource.ts, src/lib/workflow-activation.ts @ release-0.18.0; server: backend-monorepo packages/svc-core/server/api/v1/task/validation/sm-state-machine.validate.ts @ 5e8eca2ea3 -->
 
 A **workflow** models a process: a task that moves through a series of states, from creation to closure. Workflows are the most powerful — and the most structured — resource in Cotalker. You rarely write one from scratch: [`cotctl workflows scaffold`](../commands/scaffolding.md) generates a correct skeleton, and this page explains what that skeleton contains so you can customize it with confidence.
 
@@ -161,7 +162,7 @@ stateMachines:
 
 Since 0.14.0 a generic asset without `asset.property`, or with `property: []`, is refused by `validate` and every apply (exit `1`) — the server refuses to save it, and before, that surfaced mid-apply as a server error. `asset.property` takes **one** code on any asset; a list of two or more is refused too. On a `unique` asset it stays optional, and `property: []` clears it.
 
-Each state corresponds to a [Property](./properties.md). Its `type` is one of `new`, `in-progress`, `closed`. A state also takes `isActive` (0.18.0+, no default): `false` deactivates it after the update, and `true` reactivates a deactivated one — see [Immutability & versioning](./workflows/immutability-and-versioning.md#states-are-permanent). An `initialState` that names none of its state machine's states is refused before any write since 0.18.0 — it used to be skipped without a word. A transition's `canChange` controls how it fires:
+Each state corresponds to a [Property](./properties.md); a state the apply creates needs an active Property of its state machine's `propertyType` (0.19.0+, see [The Property of a new state](./workflows/immutability-and-versioning.md#the-property-of-a-new-state)). Its `type` is one of `new`, `in-progress`, `closed`. A state also takes `isActive` (0.18.0+, no default): `false` deactivates it after the update, and `true` reactivates a deactivated one — see [Immutability & versioning](./workflows/immutability-and-versioning.md#states-are-permanent). An `initialState` that names none of its state machine's states is refused before any write since 0.18.0 — it used to be skipped without a word. A transition's `canChange` controls how it fires:
 
 | `canChange` | Meaning |
 |---|---|
@@ -259,7 +260,8 @@ cotctl workflows apply -f workflow.yaml -c acme --dry-run --fail-on-destructive
 - `--diff <off|compact|verbose>` sets the before/after verbosity (default `compact`). `verbose` also lists what a state machine with nothing to change keeps — `= cardLabels (preserved)`, say — under its `No changes` line.
 - `--fail-on-destructive` exits with code `2` when the dry-run finds a danger-severity change (requires `--dry-run`).
 - `--rollback` deactivates anything created during a partial apply if it fails partway. It leaves the workflow's TaskGroup deactivated: re-apply the workflow with `isActive: true` at its root to reactivate it.
-- Since 0.18.0, a state that names a Property that does not exist — or a state machine whose `propertyType`, or its asset's Property, does not resolve — is refused before the prompt and before the first write, with exit `1`, as its dry run does. It used to be refused after the Group and TaskGroup were written: a partial apply, exit `3`.
+- Since 0.18.0, a state that names a Property that does not exist — or a state machine whose `propertyType`, or its asset's Property, does not resolve — is refused before the prompt and before the first write, with exit `1`, as its dry run does. It used to be refused after the Group and TaskGroup were written: a partial apply, exit `3`. Since 0.19.0 the same holds for a state the apply would create on a deactivated Property or on a Property of another PropertyType — see [The Property of a new state](./workflows/immutability-and-versioning.md#the-property-of-a-new-state).
+- Since 0.19.0, a stored state that ends active on a deactivated Property draws a warning from the dry run and the apply, since the webclient cannot edit such a state until its Property is reactivated: one for a state the YAML reactivates with `isActive: true`, which `--quiet` does not drop, and one for a state that was already active, which `--quiet` drops — see [The Property of a new state](./workflows/immutability-and-versioning.md#the-property-of-a-new-state).
 - `--yes` skips confirmations; `--json` emits one result object per line.
 
 ## A dependency note
