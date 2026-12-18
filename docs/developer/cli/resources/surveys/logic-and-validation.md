@@ -145,6 +145,8 @@ Before `cotctl` sends a survey to the server it validates it in three layers. Ea
 
 - **The survey's AccessRoles (`R10`).** Each `permissions` name must be an active AccessRole, and each `permissionsV2` code must be granted by an active one. A `permissionsV2` code that fails is only a warning when that list equals the stored survey's, since an update that keeps the list does not send it, while one that writes the whole survey is still refused. See [Surveys → Permissions](../surveys.md#permissions).
 - **Write permission (`R9`).** A survey the token cannot write fails, as the dry run and the apply refuse it. See [validate → write permission](../../commands/validate.md#write-permission-check).
+- **A new type in the raw format.** A raw (`chat`) question whose type is not the stored one, or that names a stored question by its `_id` under another `identifier`, fails, as a simplified question with a new type already did. See [Surveys → Changes an update refuses](../surveys.md#changes-an-update-refuses).
+- **A `+property` selector its `code` does not ask for** (raw format). A `subtype` of `tree` or `creation` that the question's `code` does not ask for fails on a new question, and where the stored one holds another `subtype` or `code`. The same pair already stored is a warning, and `validate` without `--remote`, which reads no stored survey, only warns.
 
 With `--json`, `R9` and `R10` are their own `remoteResults` entries, and the other survey checks report as `R1` and stop a survey at the first one that fails. A `partial: true` survey gets `R9` and `R10` alone: its other remote checks run in the apply, over the merged survey.
 
