@@ -144,6 +144,20 @@ Two consequences to plan for:
 
 A few exports still send an update on their first re-apply: `users export` leaves out an inactive access role (with a warning), so the re-apply removes it from the user; `routines export` writes the routine's `code` as its `display` when it stores none; the first re-apply of a survey built in the web app can still send an update that brings it to `cotctl`'s shape, and its dry run names each field it changes; and the first re-apply of a survey that stores the legacy `subtype: long_text` sends `short_text` in its place. Since 0.19.0 a simplified re-apply no longer sends an update for an `exec` stage stored without a `src`, such as an `onPlay` with only its button: the export writes `src: ''` for it, which read as a change.
 
+### Integers a number cannot hold exactly
+
+A number in a YAML file holds every integer within ±9007199254740992 (2^53) exactly, and beyond that only some. Since 0.19.0 every command that reads a YAML file — `validate -f`, `validate --dir`, `apply -f`, `apply --dir` and each kind's `apply`, `--dry-run` included — refuses one that holds an unquoted integer it cannot hold exactly, with exit `1`, before any request; under `apply --dir --continue-on-error` that file is skipped and the other files still apply. Under `-f` and each kind's `apply` the message reads:
+
+```
+YAML parse error in <file>: line N: 9007199254740993 is an integer a number cannot hold exactly — it would load as 9007199254740992, so cotctl refuses the file rather than send another number. Write an integer within ±9007199254740991, or quote it where the field takes text
+```
+
+`validate --dir` prints the same message as `YAML parse error: line N: …`, without the file, and `apply --dir` prints it from `line N: …` under the file's entry.
+
+Earlier versions loaded such an integer as its neighbour without a word: a survey's `max: 9007199254740993` became `9007199254740992`, and a number in any other field was sent as another number.
+
+In turn, every YAML export, and `surveys get -o yaml`, writes an integer past that range with the digits of the number it holds — `1152921504606846976` for 2^60 — so the file loads back exactly; earlier versions wrote the shortest decimal that reads back as the number, `1152921504606847000`, which the check above refuses. A YAML exported before 0.19.0 that holds such an integer is refused until you write its digits as the new export does. The `--json` export of `jobtitles`, `roles`, `routines`, `schedules`, `slas`, `users` and `webhooks` still writes the shortest decimal, so applying that JSON is refused at load: export as YAML to re-apply.
+
 ### Keeping scripts out of YAML
 
 Surveys can carry inline JavaScript (exec hooks). For cleaner version control, `--extract-scripts <dir>` pulls those scripts out into separate files and replaces them with `file://` references in the YAML:
