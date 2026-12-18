@@ -100,7 +100,9 @@ The catalog also lists the **`data` entries** each type and version requires, an
 
 ### `bot.version` — the COTLang engine
 
-The bot-level `version` selects the COTLang execution engine, not the bot type. Only `2`, `v2`, `3`, `v3` are recognized; **any other value is silently downgraded to COTLangV2 at runtime.** `cotctl` warns when it sees an unrecognized `bot.version` (a semver-shaped pin, junk, etc.) because the backend can't surface the downgrade. If you want V3, write `bot.version: "v3"`; otherwise omit the field.
+The bot-level `version` selects the COTLang execution engine, not the bot type. `"v3"`, `"3"` or `3` runs COTLang v3; any other value — `"v1"` included — or none runs COTLang v2, without a word from the backend. **Even so, `"v1"`, `"1"` or `1` runs no stage at all:** the bot runner also reads such a bot in an older format, a `config` map, so a bot with only `stages` stops with `Body not found` before its first stage. See [What each engine resolves](./cotlang.md#what-each-engine-resolves).
+
+The dry run and the apply warn of a `bot.version` other than `2`, `v2`, `3` or `v3`: of `v1` or `1` that no stage runs, and of any other value — a semver-shaped pin, say — that it falls back to COTLang v2. The warning does not stop the apply. To run a bot on v3, write `version: "v3"`, under which the stages of a `v1` bot start running; otherwise omit the field.
 
 ## See also
 
