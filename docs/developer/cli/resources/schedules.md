@@ -4,7 +4,7 @@ sidebar_label: Schedules
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/commands/schedules.ts, src/schemas/schedule.schema.ts, src/resources/schedule.resource.ts, src/lib/validate-cron.ts, src/lib/offline-checks.ts, src/lib/kinds.ts, src/lib/write-permissions.ts, src/lib/apply-helpers.ts, docs/schedules/ @ a589a955 (2026-12-18) -->
+<!-- source: repositories/cotctl/src/commands/schedules.ts, src/schemas/schedule.schema.ts, src/resources/schedule.resource.ts, src/lib/validate-cron.ts, src/lib/offline-checks.ts, src/lib/kinds.ts, src/lib/write-permissions.ts, src/lib/apply-helpers.ts, docs/schedules/ @ baf1d96d (2026-12-18) -->
 
 A **schedule** runs an automation at a time you choose — once, or on a recurring cron. It pairs a *when* (a one-shot `time`, or a `cron` expression with a timezone) with a *what* (`body`, an embedded automation graph). The `body` is the same ParametrizedBot shape used everywhere else, so a schedule can post a message, run a report, or invoke a standalone [routine](./routines.md) on a cadence.
 

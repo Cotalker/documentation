@@ -4,7 +4,7 @@ sidebar_label: Webhooks
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/schemas/webhook.schema.ts, src/commands/webhooks.ts, src/lib/kinds.ts, src/lib/offline-checks.ts, src/lib/directory-validator.ts, src/lib/write-permissions.ts @ a589a955 (2026-12-18) -->
+<!-- source: repositories/cotctl/src/schemas/webhook.schema.ts, src/commands/webhooks.ts, src/lib/kinds.ts, src/lib/offline-checks.ts, src/lib/directory-validator.ts, src/lib/write-permissions.ts @ baf1d96d (2026-12-18) -->
 
 A **webhook** tells Cotalker to POST an event to a URL you control whenever something happens — a task changes, a form is answered, a user logs out. It is how you connect a Cotalker process to a system that lives outside it.
 
