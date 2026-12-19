@@ -4,7 +4,7 @@ sidebar_label: Webhooks
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/schemas/webhook.schema.ts, src/commands/webhooks.ts @ a9168d68 (2026-10-23) -->
+<!-- source: repositories/cotctl/src/schemas/webhook.schema.ts, src/commands/webhooks.ts, src/lib/kinds.ts, src/lib/offline-checks.ts, src/lib/directory-validator.ts, src/lib/write-permissions.ts @ baf1d96d (2026-12-18) -->
 
 A **webhook** tells Cotalker to POST an event to a URL you control whenever something happens — a task changes, a form is answered, a user logs out. It is how you connect a Cotalker process to a system that lives outside it.
 
@@ -148,9 +148,9 @@ cotctl webhooks test notify_task_changes -c acme
 
 Webhooks are applied **last** in a directory apply, after every resource their `context` might point at already exists. `cotctl apply --dir` enforces the order.
 
-<div className="alert alert--warning">
+<div className="alert alert--info">
 
-**`cotctl validate` does not know the `Webhook` kind.** It recognises seven of the twelve kinds `apply` handles, and this is one of the five it does not — so a `Webhook` file in a directory makes `validate --dir` fail with `unrecognized kind`, at the step *before* the one that would have applied it. Keep webhooks in their own directory, or let the validation step tolerate them. See [validate](../commands/validate.md).
+**Changed in 0.19.0 — `validate` and `apply -f` take the `Webhook` kind.** `cotctl validate` checks a `Webhook` file against its schema, with `-f` and with `--dir`, where it failed it as an `unrecognized kind` — so `validate --dir` no longer stops a directory holding webhooks at the step before the one that applies them. It does not look up what the `context` names on the server. `cotctl apply -f` applies a `Webhook` file too, as `apply --dir` does. A webhook needs no write permission: the server asks for none, so neither an apply nor `validate --remote` refuses one for it — see [Write permission](../commands/apply.md#write-permission). See [validate](../commands/validate.md#kinds).
 
 </div>
 
