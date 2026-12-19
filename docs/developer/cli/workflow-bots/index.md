@@ -43,8 +43,8 @@ When a bot runs, the strings in its stages' `data` are resolved as **COTLang**, 
 | You need | Write | Reads |
 |---|---|---|
 | A key of the run's input | `$VALUE#channel` | the `channel` of the input [the trigger builds](#what-data-a-bot-sees-value--data) |
-| A key deeper in it | `$VALUE#sentAnswer\|_id` | the `_id` inside `sentAnswer` |
-| A key of an earlier stage's result | `$OUTPUT#s_create#task\|_id` | the `task._id` of the result of stage `s_create` |
+| A key deeper in it | <code>$VALUE#sentAnswer&#124;_id</code> | the `_id` inside `sentAnswer` |
+| A key of an earlier stage's result | <code>$OUTPUT#s_create#task&#124;_id</code> | the `task._id` of the result of stage `s_create` |
 | A value inside a text | `$JOIN# #PO#($VALUE#name)` | `PO` and the Task's name, joined by a space |
 
 - **A path goes deeper with `|`, never `.`.** `$VALUE#task._id` reads a key literally named `task._id`, finds none, and resolves to nothing.
