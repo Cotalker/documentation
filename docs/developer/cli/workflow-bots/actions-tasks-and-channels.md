@@ -4,11 +4,13 @@ sidebar_label: 'Actions: tasks & channels'
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/docs/workflows/bots/pb-create-task.md, pb-update-task.md, pb-duplicate-task.md, pb-bulk-task-update.md, pb-change-state.md, pb-task-add-editor.md, pb-channel-to-task-se.md, pb-create-channel.md, pb-update-channel.md, pb-channel-add-user.md, pb-clean-channel.md, pb-hide-messages.md, pb-get-channel-messages.md @ 18d0110b (2026-11-04) -->
+<!-- adapted from: repositories/cotctl/docs/workflows/bots/pb-create-task.md, pb-update-task.md, pb-duplicate-task.md, pb-bulk-task-update.md, pb-change-state.md, pb-task-add-editor.md, pb-channel-to-task-se.md, pb-create-channel.md, pb-update-channel.md, pb-channel-add-user.md, pb-clean-channel.md, pb-hide-messages.md, pb-get-channel-messages.md @ a589a955 (2026-12-18); trigger inputs and COTLang examples: backend-monorepo release-5.13.8 (5e8eca2ea3) -->
 
 These `PB*` bots create and modify the two core objects of a workflow — **tasks** and **channels** — plus their editors, members and message history. They all share the `SUCCESS`/`ERROR` branch convention unless noted.
 
 A recurring theme: several of these bots **replace** a list wholesale (`editors`, `userIds`, …). When you only want to add or remove one member, reach for the additive bot (`PBTaskAddEditor`, `PBChannelAddUser`) instead.
+
+The examples below build their dynamic values in COTLang — `$VALUE#<key>` for the run's input, `$OUTPUT#<stage>#<key>` for an earlier stage's result, `$JOIN` for a value inside a text, and `|` for a path — as [Values in `data` are COTLang](./index.md#values-in-data-are-cotlang) explains. Unless a comment says otherwise, an example is a bot on a State transition, whose input is the Task that changed state, at the root: `$VALUE#_id` is its id and `$VALUE#channel` its Channel. Other slots hold other keys — see [What data a bot sees](./index.md#what-data-a-bot-sees-value--data). A `{{…}}` placeholder is not COTLang: it reaches the bot as literal text, on both engines.
 
 ## PBCreateTask
 
@@ -53,8 +55,8 @@ Key parameters: `_id`, `taskGroup` (both required); optionally `name`, `smState`
   name: PBUpdateTask
   version: "2.2.0"
   data:
-    _id: "{{task._id}}"
-    taskGroup: "{{task.taskGroup}}"
+    _id: "$VALUE#_id"
+    taskGroup: "$VALUE#taskGroup"
     status1: "5d2fd97cb448357a12fe59ac"
     info: "Patched by intake workflow"
     quiet: true
@@ -80,8 +82,9 @@ Key parameters: `targetId` (source task), `taskGroup`, `ignoreChildren` (skip ch
   name: PBDuplicateTask
   version: "2.0.0"
   data:
-    targetId: "{{template.taskId}}"
-    taskGroup: "{{task.taskGroup}}"
+    # The Task that changed state; a literal ObjectId copies a template Task instead.
+    targetId: "$VALUE#_id"
+    taskGroup: "$VALUE#taskGroup"
     ignoreChildren: false
   next:
     SUCCESS: ""
@@ -99,11 +102,11 @@ Key parameters: `tasks` (non-empty array of task objects), `taskGroup`, `bulkOpt
 Branches: `SUCCESS` (batches processed — some items may still carry per-task errors), `ERROR` (every task failed **and** `continueOnError !== true`).
 
 ```yaml
-- key: s1
+- key: s_bulk
   name: PBBulkTaskUpdate
   data:
-    tasks: "{{tasks}}"
-    taskGroup: "{{task.taskGroup}}"
+    tasks: "$VALUE#tasks"          # in a Routine whose dataType declares tasks
+    taskGroup: "$VALUE#task_group" # in a Routine whose dataType declares task_group
     batchSize: 10
     continueOnError: true
     bulkOptions:
@@ -116,7 +119,7 @@ Branches: `SUCCESS` (batches processed — some items may still carry per-task e
 Gotchas:
 
 - Each task may expose the same updateable fields as `PBUpdateTask`; only fields present are patched.
-- Writes `externalData.stages.updatedTaskBatch` so a downstream `PBBulkMessage` can consume the result.
+- Its result holds `updatedTasks`: the items of `tasks` whose update succeeded, as you passed them, not as stored. A downstream `PBBulkMessage` reads them as `$OUTPUT#s_bulk#updatedTasks` and posts to each item's `channel`, so give every item one (see [PBBulkMessage](./actions-messaging-and-surveys.md#pbbulkmessage)). Every version also copies them into the run's input, as `$VALUE#stages|updatedTaskBatch`, beside `bulkTaskUpdateResults` and the other `bulkTaskUpdate*` keys.
 - Per-batch HTTP timeout is 120 s; max 100 items per batch. The host must be able to reach `BULK_TASK_UPDATE_URL`.
 
 ## PBChangeState
@@ -161,9 +164,9 @@ Key parameters: `type` (`user`/`boss`/`property`/`accessRole`), `task`, `taskGro
   version: "2.2.1"
   data:
     type: "user"
-    users: ["{{user._id}}"]
-    task: "{{task._id}}"
-    taskGroup: "{{task.taskGroup}}"
+    users: ["6a000000000000000000a551"]
+    task: "$VALUE#_id"
+    taskGroup: "$VALUE#taskGroup"
     taskRole: "editors"
   next:
     SUCCESS: ""
@@ -177,7 +180,7 @@ Gotchas:
 
 ## PBChannelToTaskSE
 
-Resolves the task bound to a channel (`getTaskForChannel`) — useful when you only have the channel id but need the task downstream. The result `task` is also written to `meta.body.data.task`.
+Resolves the task bound to a channel (`getTaskForChannel`) — useful when you only have the channel id but need the task downstream. The task is the stage's result `task`: later stages read it as `$OUTPUT#<stage>#task`, as in `$OUTPUT#s1#task|smState`. The bot also writes it into the input the run started with, but `$VALUE` reads a copy the engine makes when the run starts, so `$VALUE#task` stays as it was — unless that input already held a `__meta` key, which the engine adds to each run's input: an input copied from an earlier run skips the copy, and then `$VALUE#task` does see the Task.
 
 Key parameters: `channelId`.
 
@@ -186,7 +189,7 @@ Key parameters: `channelId`.
   name: PBChannelToTaskSE
   version: "2.0.0"
   data:
-    channelId: "{{event.channel}}"
+    channelId: "$VALUE#channelId"   # in an SLA, whose input holds only taskGroupId, taskId and channelId
   next:
     SUCCESS: ""
     ERROR: ""
@@ -209,9 +212,9 @@ Key parameters: `group` (required); optionally `nameCode`, `nameDisplay`, `userI
   version: "2.0.0"
   data:
     group: "5d2fd97cb448357a12fe59ac"
-    nameCode: "po-{{task._id}}"
-    nameDisplay: "PO {{task.name}}"
-    userIds: ["{{user._id}}"]
+    nameCode: "$JOIN##po-#($VALUE#_id)"
+    nameDisplay: "$JOIN# #PO#($VALUE#name)"
+    userIds: ["$VALUE#assignee"]   # the Task's assignee
     isActive: true
   next:
     SUCCESS: ""
@@ -231,8 +234,8 @@ Key parameters: `channelId` (required); optionally `group`, `nameCode`, `nameDis
   name: PBUpdateChannel
   version: "3.0.0"
   data:
-    channelId: "{{task.channel}}"
-    nameDisplay: "PO {{task.name}}"
+    channelId: "$VALUE#channel"
+    nameDisplay: "$JOIN# #PO#($VALUE#name)"
   next:
     SUCCESS: ""
     ERROR: ""
@@ -258,7 +261,7 @@ Branches: `ADDED`, `NOT-ADDED` (patch returned no channel), `ERROR`.
   version: "2.0.0"
   data:
     type: "property"
-    channel: "{{task.channel}}"
+    channel: "$VALUE#channel"
     property: "5e7548ae1d8897202c6668b7"
     user: []
     accessRole: ""
@@ -282,7 +285,7 @@ Key parameters: `channelIds` (non-empty array).
   version: "2.0.0"
   data:
     channelIds:
-      - "{{task.channel}}"
+      - "$VALUE#channel"
   next:
     SUCCESS: ""
     ERROR: ""
@@ -327,9 +330,10 @@ Branches: `FOUND`, `NOT-FOUND`, `ERROR`.
   name: PBGetChannelMessages
   version: "2.0.0"
   data:
-    channel: "{{task.channel}}"
-    uuid: "{{answer.uuid}}"
-    surveyId: "{{answer.survey}}"
+    # A bot in state.surveyTriggers: the answer that fired it is under sentAnswer.
+    channel: "$VALUE#sentAnswer|channel"
+    uuid: "$VALUE#sentAnswer|uuid"
+    surveyId: "$VALUE#sentAnswer|survey"
   next:
     FOUND: ""
     NOT-FOUND: ""
