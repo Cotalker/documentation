@@ -100,7 +100,7 @@ The two engines differ in what they resolve in a stage's `data` and in which cha
 | `$INPUT#…` | Not a command: the text stays as written | Always throws in an SLA, so the stage fails unless the expression is wrapped in `$IFNULL` |
 | `=` | Plain text | A parse error, which fails the stage: `a=b`, `?a=b` |
 | `#` | Separates a command's arguments; plain text anywhere else | Separates a command's arguments; anywhere else a parse error, as in `Issue #5` |
-| `\|` | In a value that is not a command, a `\|` outside parentheses or brackets reads the value as a path: `a\|b` resolves to `undefined` | The pipe operator: `a\|b` resolves to `undefined` |
+| <code>&#124;</code> | In a value that is not a command, a <code>&#124;</code> outside parentheses or brackets reads the value as a path: <code>a&#124;b</code> resolves to `undefined` | The pipe operator: <code>a&#124;b</code> resolves to `undefined` |
 | `)` and `]` | One that closes nothing crashes the engine (`Hola :)`), and the run fails without any per-stage result; a closed pair stays as written (`see [x]`) | A parse error: `Hola :)`, `see [x]` |
 | Escaping | None | A backslash before the character, or a raw literal between triple backticks |
 

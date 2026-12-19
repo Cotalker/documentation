@@ -74,7 +74,7 @@ A plain text in `data` — a value that is not a command — is parsed too, and 
 |---|---|---|
 | `=` | Plain text. It means something only inside a `[fn=>k=v]` argument, where the first `=` ends the key and the rest is the value | Not allowed: `a=b`, `?a=b` and `$VALUE#a=b` are parse errors, and the stage fails |
 | `#` | Separates a command's arguments: `$VALUE#a#b` logs a format error and resolves to `undefined`. Plain text anywhere else | Separates a command's arguments; anywhere else a parse error, as in `Issue #5` or `$VALUE#a#b` |
-| `\|` | A value that is not a command is split at a `\|` outside parentheses or brackets and read as a path: `a\|b` resolves to `undefined` | The pipe operator: `a\|b` resolves to `undefined`, and `abc\|0` to `a` |
+| <code>&#124;</code> | A value that is not a command is split at a <code>&#124;</code> outside parentheses or brackets and read as a path: <code>a&#124;b</code> resolves to `undefined` | The pipe operator: <code>a&#124;b</code> resolves to `undefined`, and <code>abc&#124;0</code> to `a` |
 | `)` | One that closes nothing crashes the engine with a `TypeError`, as in `Hola :)`: the whole run fails without any per-stage result, those of the stages before it included. A closed pair stays as written | A parse error, as in `Hola :)`, and so is a closed pair inside a text, as in `Precio (USD)` |
 | `]` | Like `)`: one that closes nothing crashes the engine and fails the run, and a closed pair stays as written (`see [x]`) | A parse error, as in `see [x]`: `[…]` is valid only as a function in a pipe |
 
@@ -121,7 +121,7 @@ data:
 |---|---|---|
 | An `=`, as in `?foo=bar` or `Bearer token=…` | Write it as is | Escape it with a backslash, or use a raw literal |
 | A `#`, as in `#tag` or `Issue #5` | Write it as is outside a command. Inside a command's argument, put it in a pair of parentheses: `(a#b)` | Escape it with a backslash, or use a raw literal |
-| A `\|` | Keep it inside a closed pair of parentheses or brackets | Escape it with a backslash, or use a raw literal |
+| A <code>&#124;</code> | Keep it inside a closed pair of parentheses or brackets | Escape it with a backslash, or use a raw literal |
 | A `)` or `]` that closes nothing | No escape exists: close the pair, or leave the character out | Escape it with a backslash, or use a raw literal |
 | A closed pair inside a text, as in `Precio (USD)` | Write it as is | Escape each parenthesis or bracket with a backslash, or use a raw literal |
 
