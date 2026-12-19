@@ -8,6 +8,7 @@ displayed_sidebar: developer
 <!-- 0.17.0: a table text column's max and taskExportPermissions on export — repositories/cotctl/src/transformers/simplified.transformer.ts, src/resources/workflow.resource.ts @ acc260a9 (2026-11-14) -->
 <!-- 0.19.0: the two workflows export warnings (literal text, `Warning: ` on stderr, exit 0, a target written by its id) — repositories/cotctl/src/resources/workflow.resource.ts, src/commands/workflows.ts, src/lib/warn.ts, src/lib/workflow-task-group.ts @ a589a955 (2026-12-18) -->
 <!-- 0.19.0: help '' on a simplified re-apply, integers past ±2^53, removed table columns, the workflows export warnings — repositories/cotctl/src/transformers/simplified.transformer.ts, src/lib/yaml-parse.ts, src/lib/table-column-removal.ts, src/resources/workflow.resource.ts @ a589a955 (2026-12-18) -->
+<!-- 0.19.0: a stored state reactivated on a deactivated Property is refused before the first write, the dry run included — repositories/cotctl/src/lib/apply-helpers.ts, src/lib/validate-remote.ts @ baf1d96d (2026-12-18); the export warning's text is unchanged there (src/resources/workflow.resource.ts) -->
 
 So far we've talked about pushing YAML *to* an environment. Just as often, you'll want to pull existing configuration *out* of one — to bring a customer's existing setup under version control, to copy a resource between environments, or simply to see how something is built. That round-trip — **export → edit → apply** — is one of the most useful patterns in `cotctl`.
 
@@ -137,7 +138,7 @@ Two consequences to plan for:
 Warning: state machine "<sm>" state "<state>" next[target="<target>"] names no state this export lists — deactivated, or gone — so applying this YAML again is refused: remove the transition, or write that state's Property code and declare it with isActive: true.
 ```
 
-`validate` and the apply refuse that YAML with exit `1`, before anything of the Workflow is written. Before you re-apply the export, remove the transition, or write the target state's Property code as its `target` and declare that state in the same state machine with `isActive: true`.
+`validate` and the apply refuse that YAML with exit `1`, before anything of the Workflow is written. Before you re-apply the export, remove the transition, or write the target state's Property code as its `target` and declare that state in the same state machine with `isActive: true` — which works only while that Property is active. A stored state the YAML reactivates with `isActive: true` on a deactivated Property is refused with exit `1`, before the Workflow's first write, and the dry run reports the same refusal: reactivate the Property first. See [Workflows → Applying safely](../resources/workflows.md#applying-safely).
 
 **A survey gate stored without its Survey.** A transition whose stored `canChange` is `survey` alone and whose stored `requiredSurvey` is empty is written without `canChange`, since `canChange: survey` without a `requiredSurvey` is refused.
 
