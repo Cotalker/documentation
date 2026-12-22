@@ -6,6 +6,7 @@ displayed_sidebar: developer
 
 <!-- source: repositories/cotctl/src/commands/{apply,surveys,properties,workflows}.ts @ a9168d68 (2026-10-23) -->
 <!-- the pinned version and the Skills step: repositories/cotctl/src/lib/skills-refresh.ts, docs/advanced-configuration.md @ acc260a9 (2026-11-14) -->
+<!-- 0.19.0 (write permission, validate's credential and kinds, apply -f's kinds, the exit codes of routines test, the script-bot refusal, the codes that moved): repositories/cotctl/src/commands/{apply,validate,routines}.ts, src/lib/{write-access,write-permissions,kind-applier,apply-helpers,partial-workflow,validate-remote,env-credentials,routine-verdict,routine-test-report}.ts, CHANGELOG.md @ 6eac7798 (2026-12-22) -->
 
 Everything `cotctl` does on your laptop, it can do unattended in a pipeline. Running it in CI/CD is what turns "a partner deploys changes by hand" into "changes are validated and deployed automatically on every merge" — repeatable, reviewable, and not dependent on anyone remembering the steps. This page shows the recommended shape and, importantly, how to handle credentials safely.
 
@@ -13,8 +14,8 @@ Everything `cotctl` does on your laptop, it can do unattended in a pipeline. Run
 
 A good `cotctl` pipeline mirrors the manual workflow: **validate on every change, apply on merge.**
 
-1. **On a pull request** — run `cotctl validate --dir` (offline, no credentials needed). This catches schema and cross-reference errors before review.
-2. **On merge to your main branch** — run `cotctl apply --dir -c <profile>` against the target environment, optionally preceded by a `--dry-run`.
+1. **On a pull request** — run `cotctl validate --dir` (offline, no credentials needed). This catches schema and cross-reference errors before review — since 0.19.0 for every kind `apply --dir` applies, Routine, SLA, Schedule, Bot and Webhook included (see [validate](./commands/validate.md#kinds)).
+2. **On merge to your main branch** — run `cotctl apply --dir -c <profile>` against the target environment, optionally preceded by a `--dry-run`. Since 0.19.0 that dry run needs a token that can write what it previews: see [The token must be able to write](#the-token-must-be-able-to-write).
 
 Because every apply is idempotent, re-running the deploy is always safe.
 
@@ -72,11 +73,29 @@ Three details that decide whether this works in a real job:
 
 **Without a terminal, a question fails at once** (0.18.0+). Every command that asks — every apply and `deactivate`, `schedules activate` and `deactivate`, `routines test`, `profile delete`, `mcp install` and `remove`, `skills install` and `uninstall --all`, and `login` — asks only when stdin, stdout and stderr are terminals and `CI` is unset, empty, or `0`, `false` or `no`. Anywhere else, a run that reaches a question sends nothing for what it would have asked about, exits `1` (`2` when the same apply already refused a document as invalid input), and names the flag that goes on without one: `-y`, or `--dry-run` for an apply; `--no-mcp` for `skills install` and `skills uninstall --all`; `--token @<path>` or `--token -` for `login`. An answer piped into stdin (`echo y | cotctl …`) is no longer taken for one, and a run whose output is piped or redirected (`| tee`, `> file`, `--json | jq`) counts as having no terminal: pass the flag the error names.
 
+`routines test --context -` (0.19.0+) reads a Routine's context from stdin, so a pipe always leaves it without a terminal to confirm the run on: without `-y` or `--dry-run` it exits `1` before reading stdin. Add `-y` once a person has approved the run, which acts on real records — see [routines test](./commands/routines-test.md#the-context).
+
 <div className="alert alert--warning">
 
 **Do not name that CI secret `COTCTL_TOKEN`.** The name is reserved as an environment credential, so exporting it changes the behaviour of every later command that omits `-c` — including the ones you meant to run against a different profile.
 
 </div>
+
+### The token must be able to write
+
+**Since 0.19.0, a document the token cannot write is refused before anything is written, with exit `1` — by `--dry-run`, by `validate --remote` and by the apply alike.** A read-only ApiToken used to pass the dry run, which announced `Would UPDATE` and exited `0`, and then fail the apply with a `403`. Now the dry run fails, and the message names the missing permission and what limits the token:
+
+```
+the token lacks admin-surveys-write, which this write needs. No AccessRole of its User grants it: ask an admin for one that does, or use another profile.
+```
+
+For an ApiToken with its own list of permissions, the message says that either that list or its User's AccessRoles may be what limits it. Three more things a pipeline may notice:
+
+- **A document that would change nothing is refused too**, where the dry run read `No changes` and the apply `unchanged`. A Workflow needs `admin-groups-write` only when the apply creates its Group or changes it.
+- **`apply --dir` checks the whole directory first**, so a kind the token cannot write stops the run before any other kind is written; `--continue-on-error` still applies the rest. The deactivation of an SLA and the update of a Schedule are checked when their turn comes.
+- **Under `--json`**, such a document's `error` has the type `WritePermission`, with `permission` and `limitedBy`, where a `403` came as `ApplyError`. `validate --remote` reports it as `R9`.
+
+A Webhook, and the create of a Schedule, need no write permission. So the pull-request job, which runs `validate` without `--remote`, still needs no token at all; a job that runs `--dry-run` or `validate --remote` needs one that holds the write permission of every kind it applies — the list is in [apply](./commands/apply.md#write-permission). When `cotctl` cannot read what the token may write, it goes on with a warning tagged `[write-check: …]`, and the server still enforces its permissions (see [apply](./commands/apply.md#write-check)).
 
 ## A worked example (GitHub Actions)
 
@@ -139,7 +158,7 @@ Most of the flags that make an apply *pipeline-friendly* used to live only on th
 | `--diff <off\|compact\|verbose>` | `surveys`, `properties`, `workflows apply` and — new in 0.14.0 — the unified `apply`, `-f` or `--dir` | How much per-field diff a `--dry-run` prints (default `compact`) |
 | `--fail-on-destructive` | `surveys apply`, `properties apply`, `workflows apply` **only** | Exits `2` when a `--dry-run` finds a `danger` finding |
 
-`--fail-on-destructive` acts only together with `--dry-run`, and only on a **`danger`** finding: a permission list emptied whole and — since 0.14.0 — the questions a survey update would deactivate, or, where the server merges the update (0.18.0+), remove from the survey; since 0.18.0 also a question the server's dry run announces it removes that `cotctl` did not predict. A `warn` finding never changes the exit code, which is why the flag never changes it on `properties apply`: every finding a property can raise is a warning.
+`--fail-on-destructive` acts only together with `--dry-run`, and only on a **`danger`** finding: a permission list emptied whole and — since 0.14.0 — the questions a survey update would deactivate, or, where the server merges the update (0.18.0+), remove from the survey; since 0.18.0 also a question the server's dry run announces it removes that `cotctl` did not predict; and since 0.19.0, on a backend that keeps a table's removed columns (`release-5.13.8` or later), a saved `table` column the update removes or a removed one it restores. A `warn` finding never changes the exit code, which is why the flag never changes it on `properties apply`: every finding a property can raise is a warning.
 
 <div className="alert alert--warning">
 
@@ -158,17 +177,22 @@ A common pattern is: gate each sensitive kind with a scoped `--dry-run --fail-on
 
 ## Exit codes
 
-`cotctl` maps outcomes to five exit codes:
+`cotctl` maps outcomes to these exit codes. `6`, `7` and `8` come only from `routines test --wait`:
 
 | Code | Meaning |
 |---|---|
-| `0` | Success — including a clean `--dry-run` and a user-cancelled prompt with nothing wrong in it |
-| `1` | The default failure code: an API error, a missing file or profile, and any validation failure not covered by `2` |
+| `0` | Success — including a clean `--dry-run`, and a prompt answered no with nothing wrong in the run (`login` exits `1` there; `routines test` asks for the code typed back, asks again on any other answer, and exits `1` when cancelled) |
+| `1` | The default failure code: an API error, a missing file or profile, a Ctrl-C at a prompt, a document the token cannot write (0.19.0+), and any validation failure not covered by `2` |
 | `2` | One of three: a pre-apply **validation refusal** (what was refused was not sent, though other documents of the same run may have been), an **export refusal** (the survey could not be modelled), or a `danger` finding under `--fail-on-destructive` |
 | `3` | **Partial apply** — part of the apply was written and the run failed afterwards: resources a Workflow created, or a schedule whose cron an update stopped and whose relaunch failed |
 | `5` | **Stopped by a data-loss advisory** (since 0.16.0) — a published advisory names this `cotctl` version and this command, so the command did not run, `--dry-run` included. Update `cotctl` and run it again; see [Data-loss advisories](./commands/update.md#data-loss-advisories) |
+| `6` | **The tested run failed** (`routines test --wait`, 0.19.0+) — its log shows an `ERROR` that stopped the run, or under `--strict` any stage that ended in `ERROR`; or, with no log, its Schedule ended as `error` or `canceled` |
+| `7` | **The wait ended first** (`routines test --wait`, 0.19.0+) — at `--timeout`, 5 minutes by default, or on a Ctrl-C, before the run was seen to finish. It may still be going: do not launch it again |
+| `8` | **The result is unknown** (`routines test --wait`, 0.19.0+) — the run finished, and its log does not tell whether it failed |
 
-`cotctl logs`, which writes nothing to Cotalker, gives `3` its own meaning and adds a sixth code, `4`: `3` when some requested log was not delivered, and `4` when the environment's backend has no log reader yet. See [logs](./commands/logs.md#exit-codes).
+`cotctl logs`, which writes nothing to Cotalker, gives `3` its own meaning and adds `4`: `3` when some requested log was not delivered, and `4` when the environment's backend has no log reader yet. See [logs](./commands/logs.md#exit-codes).
+
+`cotctl routines test` reads `0`, `1` and `2` its own way too (0.19.0+). `0`: the test was launched — with `--wait`, the run finished and its log shows no `ERROR` that stopped it, nor, under `--strict`, any stage in `ERROR`. `1`: a failure, a cancelled confirmation, a `-f` or `--context` file it cannot read, or `--context -` without `-y` or `--dry-run`. `2`: it refused and launched nothing — a flag, what the `-f` file holds, the `--context`, 3 or more of your tests still in flight, a problem its checks found under `--fail-on-checks` or, with `--wait`, a result it would not be able to read: a user without `admin-schedules-read`, or a backend older than `release-5.13.0`, which does not serve the log. **An exit `1` after the launch may leave a run behind**: the message says so and prints the command that looks for it — run that before launching again. See [routines test](./commands/routines-test.md#exit-codes) and [An exit 1 after the launch](./commands/routines-test.md#an-exit-1-after-the-launch).
 
 <div className="alert alert--warning">
 
@@ -177,6 +201,22 @@ A common pattern is: gate each sensitive kind with a scoped `--dry-run --fail-on
 </div>
 
 <div className="alert alert--info">
+
+**0.19.0 changed several codes.** If your pipeline tests for specific values, check it against the list below.
+
+- **A document the token cannot write** exits `1` before anything is written, from `--dry-run`, `validate --remote` and the apply alike — where a read-only token's dry run exited `0` — and so does such a document that would change nothing. See [The token must be able to write](#the-token-must-be-able-to-write).
+- **`validate --remote` exits `1` when its credential does not work** — a rejected or expired token, a `-c` profile that does not exist, an invalid `COTCTL_TOKEN`, or one of `COTCTL_TOKEN` and `COTCTL_API_URL` without the other — where a document it had nothing to look up for, such as an AccessRole, a JobTitle or a User, read `is valid` and exited `0`. The exception is a file or a directory that holds only Webhooks and Schedules: those kinds need no write permission, so nothing is sent, and a token the server would reject — an expired one included — or a `-c` profile that does not exist goes unnoticed; an invalid `COTCTL_TOKEN`, or one of `COTCTL_TOKEN` and `COTCTL_API_URL` without the other, still exits `1`. Given none of `-c`, `COTCTL_TOKEN` and `COTCTL_API_URL`, it still passes a document it has nothing to look up for. See [validate](./commands/validate.md#remote-credential).
+- **The kinds.** `validate -f` and `validate --dir` check Routine, Sla, Schedule, Bot and Webhook documents and exit `0` when they are valid, where they failed them as an unrecognized kind with `1`; `apply -f` applies them, where it exited `1` with `Unknown kind`. A misspelt or empty `kind` makes `apply --dir` write nothing and exit `1` — with `--continue-on-error` it reports that file and applies the others — where it skipped the file and exited `0`. A document with no `kind` is skipped with a warning by `validate --dir`, as `apply --dir` skips it, where it failed the run with `1`. See [apply](./commands/apply.md#unknown-or-missing-kind).
+- **An unquoted integer a number cannot hold exactly**, such as `9007199254740993`, makes every command exit `1` before any request, where `validate` exited `0`, a Survey create `2`, and the other applies sent a rounded number. See [Troubleshooting](./troubleshooting.md#inexact-integer).
+- **The version check of an update.** Where the backend checks versions, behind a proxy that compresses its answers, an update that finds the entity changed since `cotctl` read it saves nothing and exits `1` with `VERSION_MISMATCH`, where it overwrote that change and exited `0`; two writes of one apply to the same entity no longer fail with it when nobody else changed the entity (`1` → `0`).
+- **`routines test`**: 3 or more of your tests in flight (now `2`, nothing launched — `--allow-over-limit` skips the check); a launch whose answer names no Schedule (`0` → `1`); a Ctrl-C while it launches (now `1`, where the signal ended the process — `130` in most shells); a `COTCTL_COMPANY_ID` mismatch (`1` → `2`); neither a code nor `-f` (`1` → `2`); a `--context` it refuses (`2` even when no Routine is stored under the code, where that exited `1`); and `--wait` adds `6`, `7` and `8`.
+- **A Ctrl-C or Ctrl-D at a prompt of `login`** — the `Email:` of `--no-browser`, `Overwrite?` and the unverified company label — **or of `profile delete`** (`0` → `1`). See [login](./commands/login-logout.md#overwriting-an-existing-profile) and [profile](./commands/profiles.md#cotctl-profile-delete).
+- **Bots**: a YAML that declares `commands: []`, or a new Bot that leaves `commands` out, is refused with `2` before anything is sent — where a dry run exited `0` and `bots apply` without a terminal `1` — except under `apply --dir -y`, which refuses it when the Bot's turn comes; a pinned `id` that renames a Bot to a name another Bot holds (`1` → `2`).
+- **A Routine's `body.version`** other than `"v1"`, `"v2"` or `"v3"`, on a create or on an update that changes it, is refused with `2` before anything is sent, where a create's dry run exited `0` and every other run `1`.
+- **Survey permissions**: `validate --remote` checks a Survey's `permissions` and `permissionsV2` (`0` → `1` where the apply would refuse them); a `permissionsV2` code only inactive AccessRoles grant, in a list the apply writes, is refused with `2`; a `permissionsV2` left as stored applies, with a warning per code no active AccessRole grants (`2` → `0`).
+- **Workflows**: in a complete Workflow, a transition whose `target` is none of its state machine's states, or a `canChange: survey` without its Survey, fails `validate` and every dry run with `1`, and the apply writes nothing, where all exited `0` and the apply stored it; a transition to a deactivated state the YAML leaves out (`2` → `1`); a state the apply would create on a Property of another PropertyType than its state machine's, or on a deactivated Property, exits `1` before the Workflow's first write (with `apply --dir --yes`, which has no preview, the directory's PropertyTypes and Properties are written first), where the apply exited `3` or `1` after writing what came before it and its dry run `0`; a stored state the YAML reactivates with `isActive: true` on a deactivated Property exits `1` before the Workflow's first write, from the apply and its dry run alike, and fails `validate --remote` under `R5` in a complete Workflow — under `--dir`, unless the directory declares that Property without `isActive` — where the apply wrote it and exited `0`, its dry run exited `0` and `validate --remote` passed it, and a `partial: true` fragment that left out the state's `type` exited `2` with nothing written (see [Troubleshooting](./troubleshooting.md#state-reactivated-on-deactivated-property)); a `partial: true` fragment that names a deactivated state without its `type` applies and exits `0`, its dry run included, with `isActive: true` — `1` on a deactivated Property, as above — or `isActive: false`, where both exited `2`.
+- **A saved `table` column a YAML leaves out**, on a backend that keeps a table's removed columns (`release-5.13.8` or later), is removed after a count, where it was refused with `2`: under `-y` or `apply --dir` the apply goes through. Its removal, and a restore of a removed column, are `danger` findings, so `surveys apply --dry-run --fail-on-destructive` exits `2` on them; a count that fails exits `1`. An older backend still refuses the removal with `2`.
+- **Tags**: a Survey tag stored as `bot_command` fails `validate` (`1`) and every apply (`2`); a PropertyType `tags` list the server would refuse, which was ignored, fails `validate`, the dry run and the apply (`1`, or `2` from a `partial: true` apply).
 
 **0.18.0 changed several codes.** A data-loss advisory (`COTCTL-2026-002`) stops `apply` and `surveys apply` on 0.16.0 and 0.17.0 with `5`, so a job pinned to either version stops at its first apply: pin 0.18.0. Among the other moves: a Schedule hook with `api: cotalker` and an absolute URL (`0` → `2`), and one with a path (`2` → `0`); a Workflow permission code no AccessRole grants (`--dry-run` `1` → `2`, and an apply under `-y` that sent it now stops with `2`); a bot whose `maxIterations` is above what the webclient's bot builder saves — `10000`, or a higher value the bot already stores (now `2`, every kind with a bot); every refusal of a `partial: true` Workflow or PropertyType (`1` → `2`); a Workflow whose state names a Property that does not exist (`3` → `1`, refused before its first write); a deactivated state or SLA named without `isActive` (`1` → `2`, before any write); a `table` text column above 1000 characters, a `min` or `max` the server refuses, and a raw `exec.filter.filter` that does not parse (`validate` `1`, every apply `2`, where the apply used to fail at the server); `slas get` and `slas export` on an inactive workflow (`1` → `0`), `slas apply` there (`2` → written); a 401 while `slas list` or `slas apply` reads a workflow (`0` or `2` → `1`); `schedules list -l` with anything but a positive integer, and its `COTCTL_COMPANY_ID` mismatch (now `2`); a Schedule update from a profile without `admin-schedules-write`, where the backend enforces it (`0` → `1`, its `--dry-run` included); and a Ctrl-C at a prompt of `routines test`, `mcp install`, `mcp remove`, `skills install`, `skills uninstall` or the late overwrite prompt of `login` (now `1`). Without a terminal, a command that needs an answer now fails at once instead of waiting.
 
@@ -193,13 +233,14 @@ A common pattern is: gate each sensitive kind with a scoped `--dry-run --fail-on
 A kind gets the **same code from its own command as from `cotctl apply`**:
 
 - **Survey, User and JobTitle** exit `2` for what they check before writing — schema, references, a renamed code — through `apply -f` as through `surveys`, `users` and `jobtitles apply`. A check the server keeps them from making (a pinned User `id` it fails to look up, a JobTitle it fails to read) exits `1`.
-- **AccessRole, PropertyType, Property and Workflow** exit `1` for theirs, through `apply -f` as through `roles`, `property-types`, `properties` and `workflows apply` — except a Workflow state machine whose `code` a deactivated state machine holds, which every command refuses with `2`; every refusal of a `partial: true` Workflow (since 0.16.0 for the merge's, since 0.18.0 for all) or PropertyType (since 0.18.0), which exits `2`; and, since 0.18.0, a Workflow permission code no AccessRole grants, a deactivated state named without `isActive`, and a bot whose `maxIterations` is above `10000` or the higher value it already stores, which exit `2`.
-- **Webhook, Routine, Bot, SLA and Schedule** — which `apply -f` does not take — exit `2` from their own commands for what the YAML gets wrong: the schema, an SLA whose state machine or states don't resolve, a schedule's invalid `cron`, a bot version or routine the catalog doesn't have. A catalog that cannot be read exits `1`.
+- **AccessRole, PropertyType, Property and Workflow** exit `1` for theirs, through `apply -f` as through `roles`, `property-types`, `properties` and `workflows apply`. These exit `2` instead: a Workflow state machine whose `code` a deactivated state machine holds, which every command refuses; a refusal of a `partial: true` Workflow (since 0.16.0 for the merge's, since 0.18.0 for the others) or PropertyType (since 0.18.0); and, since 0.18.0, a Workflow permission code no AccessRole grants, a deactivated state named without `isActive`, and a bot whose `maxIterations` is above `10000` or the higher value it already stores. Some refusals of a `partial: true` document keep the `1` they have without the marker. Among them: a write the token cannot make and, for a Workflow, a script-executing stage without `--allow-script-bots` or a reference the apply looks up on the server — a PropertyType, Property or Survey not found, a new state's Property of another PropertyType or deactivated, or a deactivated Property a stored state is reactivated on, whether the fragment writes the state's `type` or not.
+- **Webhook, Routine, Bot, SLA and Schedule** exit `2` from their own commands for what the YAML gets wrong: the schema, an SLA whose state machine or states don't resolve, a schedule's invalid `cron`, a bot version or routine the catalog doesn't have. A catalog that cannot be read exits `1`. Since 0.19.0 `apply -f` takes these kinds too, and sends what `apply --dir` sends for the same document; before, it exited `1` with `Unknown kind`.
+- **A document the token cannot write** (0.19.0+) exits `1`, whatever its kind and whichever command applies it, dry runs and `validate --remote` included. See [The token must be able to write](#the-token-must-be-able-to-write).
 - **`cotctl validate` exits `1` for a validation failure, not `2`** — which surprises most people wiring up their first gate, because `validate` is the command whose whole job is validation.
 
 Four refusals cross the kinds: **an `id` that is not a 24-character hex ObjectId** (since 0.15.0) exits with the kind's own code — `2` for a User or Survey, `1` for an AccessRole, Property, PropertyType or Workflow — dry runs included; **a batch that declares a resource twice** exits `2` from every apply; **a bot stage missing a `data` entry its bot type requires** exits `2` from every command that writes stages, `workflows apply` included; and **a `partial` key no command reads** exits `2` from `apply -f` but `1` from `roles`, `property-types`, `properties` and `workflows apply`.
 
-**`apply --dir` gives each document the code its own command gives it**, and exits with the first of `3`, `2`, `1` it met — even after `--continue-on-error` applied the other files. A file it cannot read at all (a YAML syntax error, an unreadable `file://` reference, a refused `partial` key) exits `1`.
+**`apply --dir` gives each document the code its own command gives it**, and exits with the first of `3`, `2`, `1` it met — even after `--continue-on-error` applied the other files. A file it cannot read at all (a YAML syntax error, an unreadable `file://` reference, a refused `partial` key) exits `1` — and so, since 0.19.0, does a file holding an integer a number cannot hold exactly, or a `kind` `cotctl` does not know.
 
 ### `2` from `surveys export` is the odd one
 
@@ -211,7 +252,7 @@ Read inside that command, though, it is unambiguous and it is actionable. It has
 
 An inconsistency in the current implementation, not a design. Pin the exact command in a script rather than relying on the code alone.
 
-**Script-bot refusal** — the YAML declares a `PBScript`, `CCJS` or `ESMCode` stage without `--allow-script-bots`. Same refusal, same message, two codes:
+**Script-bot refusal** — the YAML declares a `PBScript`, `CCJS` or `ESMCode` stage without `--allow-script-bots`. Same refusal and, but for `routines test -f`, the same message — two codes:
 
 | Command | Exit |
 |---|---|
@@ -220,8 +261,9 @@ An inconsistency in the current implementation, not a design. Pin the exact comm
 | `cotctl slas apply` | `1` |
 | `cotctl schedules apply` | `1` |
 | `cotctl workflows apply` | `1` |
-| `cotctl apply -f` | `1` |
+| `cotctl apply -f` | the document's own command: `2` for a Bot or a Routine, `1` otherwise. Before 0.19.0 it took neither kind |
 | `cotctl apply --dir` | the document's own command: `2` for a Bot or a Routine, `1` otherwise |
+| `cotctl routines test -f` (0.19.0+) | `2`, nothing launched: `Refusing to test: …` |
 
 **A partial apply** no longer depends on the entry point: since 0.14.0 a workflow left half-applied exits `3` from `apply -f`, `apply --dir` and `workflows apply -f` alike — `--rollback` included, since what it deactivates stays on the server, inactive — and a schedule whose cron relaunch failed exits `3` from `schedules apply` and `apply --dir`. What `--rollback` deactivated is reported as `rolled back — created, then deactivated` (`[rolled-back]` under `--dir`, `"action": "rolled-back"` under `--json`), not as created.
 
