@@ -166,7 +166,7 @@ Gotchas:
 
 **COTLang v3 leaves the `src` of a `CCJS` or `ESMCode` stage as written**, when it is a string. Any other `src` in a stage's `data` — on another stage type, or one that is not a string — is parsed like the rest of `data`, where an `=` or a `#` fails the stage.
 
-`cotctl` warns of any `|` in the `src` of a `CCJS` or `ESMCode` stage (`S10`): `validate` on the bots of a Workflow (0.18.0+) and of a Routine, an SLA, a Schedule and a Bot (0.19.0+), and the dry run and the apply of all five. Since 0.19.0 the warning says which `|` empties the `src` on COTLang v2 and asks for the ternary; it still fires on any `|`. A bot whose `version` is `"v3"`, `"3"` or `3` is not warned of. `S10` looks only at the `src` of those two stage types: it says nothing of a `src` in another stage's `data`, which COTLang v3 parses. `cotctl` adds no engine `version` to a bot it creates, a Bot's `parametrizedBot` included: only an SLA's `pb.version` defaults to `v3` on create.
+`cotctl` warns of any `|` in the `src` of a `CCJS` or `ESMCode` stage (`S10`): `validate` on the bots of a Workflow (0.18.0+) and of a Routine, an SLA, a Schedule and a Bot (0.19.0+), and the dry run and the apply of all five. Since 0.19.0 the warning also says which `|` empties the `src` on COTLang v2 (it already asked for the ternary); it still fires on any `|`. A bot whose `version` is `"v3"`, `"3"` or `3` is not warned of. `S10` looks only at the `src` of those two stage types: it says nothing of a `src` in another stage's `data`, which COTLang v3 parses. `cotctl` adds no engine `version` to a bot it creates, a Bot's `parametrizedBot` included: only an SLA's `pb.version` defaults to `v3` on create.
 
 </div>
 
