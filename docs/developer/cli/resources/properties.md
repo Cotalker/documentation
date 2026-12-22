@@ -4,6 +4,8 @@ sidebar_label: Properties & types
 displayed_sidebar: developer
 ---
 
+<!-- source: repositories/cotctl/src/commands/{properties,apply,validate}.ts, src/lib/{apply-helpers,cot-property-checks,cross-reference-checker,validate-remote,directory-applier,api-client}.ts, src/transformers/cot-property-refs.ts @ a589a955 (2026-12-18) -->
+
 Cotalker's data model is built from two related resources: **property types** and **properties**. Understanding the relationship between them is the key to the whole model, so let's start there.
 
 ## The mental model: type vs. instance
@@ -42,6 +44,7 @@ schemaNodes:
 | `hidden` | No | Defaults to `true` on create; an update that omits it keeps the stored value. See below |
 | `viewPermissions` | Conditional | Permission codes, as an AccessRole's `permissions` lists them — not AccessRole names. **Required when `hidden: false`** |
 | `schemaNodes` | No | The field definitions |
+| `tags` | No | Free labels (0.19.0+). The server stores them from backend release-5.13.8 on. See [Property types → Tags](./property-types.md#tags) |
 
 ### Visible vs. hidden types
 
@@ -101,7 +104,7 @@ The API enforces the charset `^[a-z][_a-z0-9]*$`, the 3-character minimum and th
 
 ### Pinning by `id`
 
-With an `id`, the dry run reads the property by `_id`, as the apply does, so it refuses what the apply refuses: an `id` with a new `code`, an `id` with another property's `code`, an `id` the backend does not hold, and a changed `propertyType`. Since 0.16.0 an `id` the backend answers with a 404 fails only that property, with `Property with id '<id>' was not found` and exit `1`, and the other properties of the same file are still applied; `apply --dir` still stops after that file unless `--continue-on-error`.
+With an `id`, the dry run reads the property by `_id`, as the apply does, so it refuses what the apply refuses: an `id` with a new `code`, an `id` with another property's `code`, an `id` the backend does not hold, and a changed `propertyType`. Since 0.16.0 an `id` the backend answers with a 404 fails only that property, with `Property with id '<id>' was not found` and exit `1`. `properties apply`, `apply -f` and every dry run still apply, or preview, the other properties of the same file. An `apply --dir` that asks for confirmation finds it in its preview and stops there, writing nothing, unless `--continue-on-error`; under `-y` it writes the other properties of that file and stops after it, unless `--continue-on-error`.
 
 ### References to other properties: `COTProperty` nodes
 
@@ -116,15 +119,15 @@ schemaInstance:
 
 Since 0.16.0 `properties export` writes each such reference as a code too, so an export round-trips by code. Apply it with 0.16.0 or later: an older `cotctl` sends the code as written, and the backend refuses it. The export keeps an `_id`, with a warning, when it cannot name the property — a deleted or deactivated one — and for every node reference of a property whose type is not active or cannot be found (listing inactive types takes `admin-properties-read`; without it the backend answers as if the type did not exist). An export taken before 0.16.0 still applies, since each `_id` it holds is the stored value.
 
-The webclient lists a node's properties by its `subType`, among the active ones, and rewrites the value at the next edit of the field. The backend checks almost none of this, so the apply — `--dry-run` included — refuses what the webclient cannot show, and fails that property alone while the other properties of the file are still applied or previewed:
+The webclient lists a node's properties by its `subType`, among the active ones, and rewrites the value at the next edit of the field. The backend checks almost none of this, so the apply — `--dry-run` included — refuses what the webclient cannot show, and fails that property alone — `properties apply`, `apply -f` and every dry run still apply, or preview, the other properties of the file, while an `apply --dir` that asks for confirmation stops at its preview and writes nothing, unless you pass `--continue-on-error` (see [List length on any `basicType`](#list-length-on-any-basictype) for the whole rule):
 
-- a code that names no active property, with `Unknown COTProperty code(s) in schemaInstance: <key>="<code>"` — a deactivated property's code included; re-export the property that references it to get the `_id` the export keeps;
+- a code that names no active property, with `Unknown COTProperty code(s) in schemaInstance: <key>="<code>"` — a deactivated property's code included; re-export the property that references it to get the `_id` the export keeps. Since 0.19.0 `validate --remote` fails such a code too (`R11`, see [What `validate` checks in `schemaInstance`](#what-validate-checks-in-schemainstance));
 - an `_id` that names no active property;
 - a property outside the node's `subType`, by code or by `_id`;
 - any reference under a node with **no `subType`** — leave the node empty, or reference the property from a node that has one; a stored node's `subType` cannot change, so that is a new node;
 - an empty item (`""` or `null`) in a list — the webclient can read a `null` item as every property of the type, so the next edit would save them all; `[]` is an empty list, which a `required` node refuses;
 - a property the list already holds, a code and the `_id` of the same property counting as a repeat;
-- the shapes the backend refuses with a 400: a single value in an `isArray` node, a list in a single-value node, an empty `required` node (`[]` included), and a list outside `arrayMin` / `arrayMax`.
+- the shapes the backend refuses with a 400: a single value in an `isArray` node, a list in a single-value node, an empty `required` node (`[]` included), and a list outside `arrayMin` / `arrayMax` — a length `cotctl` measures on a list of any `basicType`, not only this one, since 0.19.0 (see [List length on any `basicType`](#list-length-on-any-basictype)).
 
 A value the property **already stores** stays, with a warning, in every case but the shape checks. The backend checks the shape of every node whenever `schemaInstance` changes, so a stored value of the wrong shape fails a write that changes another key, and the error says it is the stored value; a write that does not send `schemaInstance` only warns about it.
 
@@ -133,6 +136,32 @@ A node that is not active is left out of the write, with a warning: the backend 
 Under `apply --dir`, a property an earlier file creates has no `_id` until the apply, so the dry run's diff shows a reference to it as `<id of <code>, created by this batch>`, and the apply sends the `_id` that property gets. Since 0.18.0 the same holds for a property an **earlier document of the same file** creates, through `properties apply -f`, `apply -f` and `apply --dir` — it used to be refused with `Unknown COTProperty code(s) in schemaInstance`. A property a later document creates is still refused.
 
 **A reference to a property the same run deactivates is refused** (0.18.0+). A `COTProperty` that names a property an earlier document of the same file, or an earlier file of the directory, sets `isActive: false` — or creates that way — fails that document with `Unknown COTProperty code(s) in schemaInstance` by code, or `COTProperty _id(s) that name no active Property in schemaInstance` by `_id`, exit `1`, in the dry run as in the apply: the write resolves references among active properties only, and the webclient cannot show an inactive one. A JobTitle whose `elements` name such a property fails with `Property code "<code>" not found.`, exit `2`. The dry run used to pass these, and the apply stored a reference to an inactive property. Name an active property, or drop `isActive: false` from the one the run deactivates. `validate --dir` fails the same reference (`X8`), and `--remote` reads the ones it cannot see offline (`R7`).
+
+### List length on any `basicType`
+
+**New in 0.19.0.** The backend applies a node's `arrayMin` and `arrayMax` to a list of any `basicType` — files, strings, numbers — and refuses a list outside them on a create and on any update that changes `schemaInstance`. `cotctl` used to measure only `COTProperty` lists, so the dry run announced such a write and the apply failed with the server's 400, which stopped the rest of the file. Now `properties apply`, `apply -f` and `apply --dir`, `--dry-run` included, refuse it before anything is written, naming the node and its `basicType` — `file node "fotos" takes at least 1 items (it has 0)`.
+
+- **Only a bounded list counts:** a node with `isArray: true` and an `arrayMin` or `arrayMax` above `0`. A bound of `0` or `null` limits nothing, and a `null` or absent value passes, as on the server.
+- **That property fails alone**, with exit `1`: `properties apply`, `apply -f` and every dry run still apply, or preview, the other properties of the file. An `apply --dir` that asks for confirmation stops at its preview and writes nothing, unless you pass `--continue-on-error`; under `-y` it writes the other properties of that file and stops after it, unless `--continue-on-error`.
+- **A list the property already stores** follows the rule of the shape checks above: it only warns when the apply does not send `schemaInstance`, as re-applying its export does, and fails a write that sends `schemaInstance` for any key, since the server then checks every node. A list stored before its bounds were tightened needs to be written within them in the same YAML that changes `schemaInstance`.
+- **On a node that is not `COTProperty`, the length is all `cotctl` checks.** The backend's other refusals there, such as an empty `required` node, still come back as its 400; since 0.19.0 the first line of that error carries its reasons, up to three, separated by `;`.
+- **Under `apply --dir`, a PropertyType the directory declares is measured with the nodes the server stores merged in**, so a stored `arrayMin` or `arrayMax` — or, on a `COTProperty` node, a stored `required` — that a declared node's `validators` leave out still counts. `properties apply` and `apply -f` already measured against the stored PropertyType.
+
+### What `validate` checks in `schemaInstance`
+
+**New in 0.19.0.** `validate` measures the same lists, and looks up the same `COTProperty` codes, before any apply. Each check below exits `1` on a FAIL, where `validate` used to exit `0`:
+
+| Check | When it runs | What fails |
+|---|---|---|
+| `X9` | Offline: `validate --dir`, and `validate -f` on a file that also declares the PropertyType | A list outside the `arrayMin` or `arrayMax` of a node the documents declare, with its `validators` as written. Offline every property is read as a write that sends `schemaInstance`, so a `[]` under `arrayMin` fails. A property whose PropertyType no document declares is not measured |
+| `R12` | With `--remote`, in place of `X9` | `X9` with what the server knows. It reads the PropertyType the server holds, with the nodes a document declares for it merged in, reads the stored property by its code, and measures the stored `schemaInstance` patched with the YAML's, as the dry run does. A stored list in a `schemaInstance` the apply leaves unchanged only warns; anything else fails, a stored list the YAML leaves out included |
+| `R11` | With `--remote` | A `COTProperty` code that no active property on the server has and no earlier document declares — the code the apply refuses with `Unknown COTProperty code(s) in schemaInstance`. An `_id`, and a value under a node that is not active, are not looked up. Offline, `validate` cannot tell |
+
+- **An exported property that stores a `[]` under its node's `arrayMin` fails `validate` offline when the file or directory also declares its PropertyType, and only warns with `--remote`**, as in the dry run of its re-apply: validate it with `--remote`, or fill the list.
+- **With `--remote`, a property that writes a `schemaInstance` needs a credential.** Given none of `-c`, `COTCTL_TOKEN` and `COTCTL_API_URL`, the run stops before any request with the error that asks for them and exits `1`, under `--json` too: drop `--remote` to check the YAML alone. See [validate](../commands/validate.md#remote-credential).
+- **Under `--json`**, a FAIL `X9` joins `crossRefResults` with `--dir` and the file's entry in `fileResults` with `-f`; `R11` and `R12` join `remoteResults`, each with one PASS listing what it looked up or measured when none fails (for `R12`, when none warns either).
+
+The [validate](../commands/validate.md) page lists every check, with what changed in 0.19.0 [offline](../commands/validate.md#changed-in-0190) and [with `--remote`](../commands/validate.md#remote-changed-in-0190).
 
 ### Hierarchies with `subproperty`
 
