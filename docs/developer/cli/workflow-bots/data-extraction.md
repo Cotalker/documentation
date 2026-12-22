@@ -4,7 +4,7 @@ sidebar_label: Data extraction & patching
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/docs/workflows/bots/jp-*.md, st-*.md @ 18d0110b (2026-11-04) -->
+<!-- adapted from: repositories/cotctl/docs/workflows/bots/jp-*.md, st-*.md @ a589a955 (2026-12-18); trigger inputs and COTLang examples: backend-monorepo release-5.13.8 (5e8eca2ea3) -->
 
 This family covers two kinds of low-level data tools:
 
@@ -12,6 +12,8 @@ This family covers two kinds of low-level data tools:
 - **`ST*` — survey tools** that read a survey answer and produce a formatted string. Handy for building display labels and formatting dates from answers.
 
 All `JP*` bots call their patch endpoint with `admin: 'true'` and share the same two branches: `DEFAULT` on success, `ERROR` on API failure. Note that a patch *failure does not throw* — it just returns `ERROR` with no further detail.
+
+The examples below build their dynamic values in COTLang — `$VALUE#<key>` for the run's input, `$OUTPUT#<stage>#<key>` for an earlier stage's result, and `|` for a path — as [Values in `data` are COTLang](./index.md#values-in-data-are-cotlang) explains. Unless a comment says otherwise, an example is a bot on a State transition, whose input is the Task that changed state, at the root: `$VALUE#channel` is its Channel and `$VALUE#assignee` its assignee. Other slots hold other keys — see [What data a bot sees](./index.md#what-data-a-bot-sees-value--data). A `{{…}}` placeholder is not COTLang: it reaches the bot as literal text, on both engines.
 
 ## JPChannel
 
@@ -23,7 +25,7 @@ Key parameters: `channelId`, `body` (array of `{ op, path, value?, from? }`).
 - key: s1
   name: JPChannel
   data:
-    channelId: "{{task.channel}}"
+    channelId: "$VALUE#channel"
     body:
       - op: "add"
         path: "/propertyIds/-"
@@ -67,7 +69,7 @@ Key parameters: `userId`, `body`.
 - key: s1
   name: JPUser
   data:
-    userId: "{{user._id}}"
+    userId: "$VALUE#assignee"   # the Task's assignee
     body:
       - op: "add"
         path: "/accessRoles/-"
@@ -91,7 +93,7 @@ Key parameters: `answer` + `identifier` (for a `+datetime` question) OR `dateNum
 - key: s1
   name: STDatetimeString
   data:
-    answer: "{{answer._id}}"
+    answer: "$VALUE#sentAnswer|_id"   # a bot in state.surveyTriggers: the answer's id
     identifier: "due_date"
     dateFormat: "dd/mm/yyyy"
     dateSeparator: "/"
@@ -116,7 +118,7 @@ Key parameters: `answer`, `identifier` (a `+property` question), `mode` (`displa
 - key: s1
   name: STPropertyNames
   data:
-    answer: "{{answer._id}}"
+    answer: "$VALUE#sentAnswer|_id"   # a bot in state.surveyTriggers: the answer's id
     identifier: "category_selector"
     mode: "display"
     asStringSeparatedBy: ", "
@@ -141,12 +143,12 @@ Command rules: anything not starting with `%` is appended literally; `%<path>` w
 - key: s1
   name: STPropertyStrComposer
   data:
-    properties: "{{stages.s_load.properties}}"
+    # The parsed response body of an earlier NWRequest stage s_load, here the list itself.
+    properties: "$OUTPUT#s_load#data"
     commandArray:
       - "%name.display"
-      - " ("
+      - " - "
       - "%name.code"
-      - ")"
     joinBy: ", "
   next:
     DEFAULT: ""
@@ -155,4 +157,5 @@ Command rules: anything not starting with `%` is appended literally; `%<path>` w
 Gotchas:
 
 - `properties` must contain already-loaded objects — load them in a prior stage.
+- **Every `commandArray` entry is a plain text in `data`, so COTLang parses it too**, and the engine decides which characters it can hold. On COTLang v3 a `(` or `)` fails the stage unless escaped — `' \('` and `'\)'` in single quotes. On COTLang v2 a `)` that closes nothing crashes the run, and v2 has no escape, so a bot on v2 cannot wrap a code in parentheses this way. See [Escaping on COTLang v3](../resources/workflows/cotlang.md#escaping-on-cotlang-v3) and [No escape on COTLang v2](../resources/workflows/cotlang.md#no-escape-on-cotlang-v2).
 - A missing/undefined path resolves to the literal string `"undefined"` (the accessor uses `String(path)`).
