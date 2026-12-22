@@ -4,9 +4,9 @@ sidebar_label: logs
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/commands/logs.ts, docs/commands/logs.md @ 18d0110b (2026-11-04) -->
+<!-- source: repositories/cotctl/src/commands/logs.ts, src/lib/log-filters.ts, src/lib/log-cut.ts, src/lib/log-get.ts, src/lib/routine-test-context.ts, docs/commands/logs.md @ d49bd6bf (2026-12-17); backend: repositories/backend-monorepo/packages/svc-core/server/api/v1/bot/bot.controller.ts, repositories/backend-monorepo/packages/svc-core/server/modules/scheduler/scheduler-api.ts @ 5e8eca2ea3 (release-5.13.8) -->
 
-`cotctl logs` reads **what a Routine did when it ran**: the context the run received, the configuration it ran with, what each stage returned, and its error. The scheduler keeps one log per run for **7 days**; `cotctl logs` lists those runs with the same filters the webclient offers and downloads their logs as JSON files, so you — or an AI assistant — can read them without copying anything out of the webclient.
+`cotctl logs` reads **what a Routine did when it ran**: its context as the run ended, the configuration it ran with, what each stage returned, and its error. The scheduler keeps one log per run for **7 days**; `cotctl logs` lists those runs with the same filters the webclient offers and downloads their logs as JSON files, so you — or an AI assistant — can read them without copying anything out of the webclient.
 
 | Command | What it does |
 |---|---|
@@ -65,7 +65,14 @@ cotctl logs get 6a1f0c2e9b1d4a0012345678 6a1f0c2e9b1d4a0012345679 -c acme \
 
 # Straight into jq, without touching the disk
 cotctl logs get 6a1f0c2e9b1d4a0012345678 -c acme --stdout --parts error | jq '.error'
+
+# Test a Routine with the context of a run (0.19.0+). The test acts on that run's real ids,
+# and a pipe cannot confirm, so it takes -y: only once a person has approved the run
+cotctl logs get 6a1f0c2e9b1d4a0012345678 -c acme --stdout --parts context \
+  | cotctl routines test -f rutina.yaml -c acme --context - -y --wait
 ```
+
+[`cotctl routines test --context`](./routines-test.md#the-context) reads a log saved by `logs get`, from a file or on stdin, as the context of its run — see [Replaying a real run](./routines-test.md#replaying-a-real-run).
 
 A log id is 24 hexadecimal characters; a malformed one is refused before any request. Repeated ids are downloaded once, with a warning.
 
@@ -135,7 +142,7 @@ Before reading any log it counts the matching runs over a window frozen at that 
 
 - **An interrupted run** — a timeout, a worker crash — does not report its Routines.
 - **A Routine called by another Routine** is not recorded in the run.
-- **A run of [`cotctl routines test`](../resources/routines.md)** carries no Routine code; list those with `--owner TEST`.
+- **A run of [`cotctl routines test`](./routines-test.md)** carries no Routine code: find it with `--schedule` and the `TEST_` code the test printed. Since 0.19.0 the note says so; it pointed to `--owner TEST`, which lists the tests of the whole company.
 
 The code is sent without resolving it, because a deleted Routine keeps its logs for 7 days: when no Routine has that code today, a warning says so and the run goes on. A backend that cannot filter by Routine exits `4`.
 
@@ -148,7 +155,7 @@ Without `--parts` a log comes whole — every part but the stages, which is what
 | Part | What it holds |
 |---|---|
 | `log` | The run itself: its id, Schedule, owner, op, start time, duration, and the Routines it ran when the scheduler recorded them |
-| `context` | The data the Routine received |
+| `context` | The run's data as the run ended: what it received, the keys the backend adds to it — such as `source`, `__value_mapping` and `__bot_context` — and what its stages wrote into it, without its internal `__meta`. [`routines test --context`](./routines-test.md#replaying-a-real-run) sends all of it back |
 | `routine` | The Routine's configuration at run time, keyed by stage |
 | `results` | What every stage returned, iterations included |
 | `error` | The run's error, parsed when it is JSON |
@@ -160,6 +167,7 @@ A `stage:<key>` that is **not a stage of the log** at all — no stage by that k
 
 - **`logs get` stops with exit `1`** before writing that log, and names the stages the log has, read from its `routine` part with one more request, so the key can be fixed from the message alone. Like any `logs get` that stops, it prints no manifest under `--json`; the files written before that log stay.
 - **`logs pull` writes the log as before**, with `config: null` and no results under that key, and warns on stderr once per log that lacks it: the runs a pull matches need not share their stages. Its exit code does not change. `--parts routine` shows a log's stages. Since 0.18.0 the `--json` manifest of `logs pull` gains `unknownStages`, by log id, listing each key that is not one of that log's stages, so a script can tell it from a stage of the log that never ran, which `emptyParts` lists too.
+- **[`routines test --wait`](./routines-test.md#waiting-for-the-result)** (0.19.0+), when it saves or prints the log of a test, does as `logs pull`: it still saves or prints the log, warns, and its exit code does not change.
 
 Two kinds of log cannot tell a stage from a typo, so they are written as they are, with no error and no warning: one whose stored output is not valid JSON, and one that stored no response of its run — what a run that timed out, or whose worker threw, leaves. On those, a mistyped key goes unnoticed.
 
@@ -211,7 +219,7 @@ A `504` means the reader took too long: narrow the window or add a `--schedule`,
 
 ## With an AI assistant
 
-The embedded **`cotctl-logs`** [Skill](../skills.md) teaches an assistant these commands — which filter finds which runs, which parts to download, and how to read the files:
+The embedded **`cotctl-logs`** [Skill](../skills.md) teaches an assistant these commands — which filter finds which runs, which parts to download, and how to read the files — and, since 0.19.0, how to replay a run's context into [`routines test --context -`](./routines-test.md#replaying-a-real-run), which it pipes with `-y` only once you have approved the run:
 
 ```bash
 cotctl skills install cotctl-logs
@@ -220,5 +228,6 @@ cotctl skills install cotctl-logs
 ## See also
 
 - [Routines](../resources/routines.md) — what a log records the run of
+- [routines test](./routines-test.md) — running a Routine, waiting for its log, and replaying a run's context
 - [Schedules](../resources/schedules.md) — `schedules logs`, one Schedule's recent runs
 - [Authentication](../authentication.md) — profiles and environment credentials
