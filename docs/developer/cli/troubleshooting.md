@@ -6,6 +6,8 @@ displayed_sidebar: developer
 
 <!-- source: repositories/cotctl/src/lib/validate-bot-versions.ts, src/lib/validate-cron.ts, src/commands/bots.ts, src/commands/bot-types.ts @ a9168d68 (2026-10-23) -->
 <!-- the Skills entries, the table column min and the Survey-only flags: repositories/cotctl/src/lib/skills-refresh.ts, src/lib/skills-manager.ts, src/lib/survey-validator.ts, src/lib/survey-only-flags.ts, docs/troubleshooting.md @ acc260a9 (2026-11-14) -->
+<!-- 0.19.0 (write permission and [write-check], login's prompts, an integer a number cannot hold, the Workflow transitions and new States, VERSION_MISMATCH, routines test, the table columns): repositories/cotctl/src/lib/{write-access,write-check-notice,token-access,document-write-access,profile-overwrite,confirm-prompt,yaml-parse,keyed-patch,routine-test-report,log-get,table-column-removal,apply-helpers,validate-remote,offline-checks}.ts, src/schemas/workflow.schema.ts, src/commands/{login,routines}.ts, docs/troubleshooting.md, CHANGELOG.md @ 6eac7798 (2026-12-22); the transitions before 0.19.0: src/lib/workflow-activation.ts, src/resources/state-machine.resource.ts @ release-0.18.0 -->
+<!-- what the server refuses, and the releases that carry its version check: repositories/backend-monorepo/packages/svc-core/server/api/v1/task/validation/sm-state-machine.validate.ts and the tags release-5.13.6, release-5.13.7 @ 5e8eca2ea3 -->
 
 Most `cotctl` errors are clear and tell you how to fix them. This page collects the ones you're most likely to hit, organized as **symptom → cause → fix** so you can scan for yours quickly.
 
@@ -99,6 +101,17 @@ Most `cotctl` errors are clear and tell you how to fix them. This page collects 
 
 - **Cause:** the logged-in user lacks a permission the request needs — for a Survey, usually the survey administration permission. Since 0.14.0, `routines get`, `routines export`, `routines test`, and an apply of a Routine without `id` that already exists also need **`admin-pbscripts-read`** — the permission `routines list` already needed. Which of the two messages you get depends on the kind; see [apply](./commands/apply.md#a-word-on-rate-limits-and-permissions).
 - **Fix:** this is a Cotalker permissions matter — ask the company's administrator to grant the user the needed permissions, then retry.
+- **Since 0.19.0** an apply, its `--dry-run` and `validate --remote` check the write permission before sending anything, so a write the token cannot make usually fails with [`the token lacks <permission>`](#token-lacks-permission) instead of a `403`.
+
+### `the token lacks <permission>, which this write needs. …` {#token-lacks-permission}
+
+- **Cause:** since 0.19.0, a document the token cannot write is refused before anything is written, with exit `1`, by `--dry-run`, by `validate --remote` (as `R9`) and by the apply alike — a document that would change nothing included. With a read-only token the dry run used to announce `Would UPDATE` and exit `0`, and the apply then failed with a `403`. The rest of the message says what limits the token: `No AccessRole of its User grants it` or, for an ApiToken with its own list of permissions, that either that list or its User's AccessRoles may. `apply --dir` checks the whole directory first, so the run stops before any kind is written; under `--json` the error has the type `WritePermission`.
+- **Fix:** do what the message says — ask an admin for an AccessRole that grants the permission, or use another profile; for an ApiToken with its own list, use one without a list whose User holds it. To check the YAML with no token at all, run `cotctl validate` without `--remote`. A Webhook, and the create of a Schedule, need no write permission. See [apply](./commands/apply.md#write-permission).
+
+### `Could not check whether this token can write (…) [write-check: <cause>]. …` {#write-check}
+
+- **Cause:** a warning, since 0.19.0: `cotctl` could not read what the token may write — or, for a Workflow, the stored Group that decides it — so it could not run the check above. The cause is `network`, `unexpected-shape` or `http-<status>`. The read of what the token may write waits 10 seconds at most; the read of a Workflow's stored Group has no limit of its own.
+- **Fix:** nothing stopped: the run goes on, and the server still enforces its permissions, so it may refuse a write that a preview announced. If the warning comes back, check the network or the API URL. See [apply](./commands/apply.md#write-check).
 
 ### `Attempted to modify a read-only field (path: …)`
 
@@ -117,8 +130,13 @@ Most `cotctl` errors are clear and tell you how to fix them. This page collects 
 
 ### `Login cancelled — the existing profile "<name>" was not overwritten.`
 
-- **Cause:** `cotctl login` was about to save a profile under a name that already exists, and the answer to `Overwrite? (y/N)` was not `y`. Since 0.16.0 the name can come from `-c` as well as `--profile` (see [Naming the profile](./commands/login-logout.md#naming-the-profile)), and the question normally comes before authenticating, so nothing was minted — except when another process created the profile while `login` ran, where the message names the token left behind. With no terminal and no `--yes`, the error reads `Profile "<name>" already exists and there is no terminal to confirm the overwrite on.` instead.
+- **Cause:** `cotctl login` was about to save a profile under a name that already exists, and the answer to `Overwrite? (y/N)` was not `y` — since 0.19.0 a Ctrl-C or Ctrl-D there too, which exited `0` with nothing printed. Since 0.16.0 the name can come from `-c` as well as `--profile` (see [Naming the profile](./commands/login-logout.md#naming-the-profile)), and the question normally comes before authenticating, so nothing was minted — except when another process created the profile while `login` ran, where the message names the token left behind. With no terminal and no `--yes`, it exits `1` before any request with `Profile "<name>" already exists, so overwriting it needs a confirmation, and there is no terminal to answer it on: …` instead, followed by `Re-run with --yes to overwrite it once a person has confirmed it, or with --profile <name> to save under a different name.`
 - **Fix:** pick another name with `-c` or `--profile`, or pass `--yes` to overwrite — after checking that the name is the profile you mean to replace.
+
+### `Login cancelled.` — or `Login cancelled — the company behind this token could not be confirmed.` {#login-cancelled}
+
+- **Cause:** the first comes from a Ctrl-C or Ctrl-D at the `Email:` prompt of `login --no-browser`. The second, from an answer other than `y` to `Save the profile with an unverified company label? (y/N)`, which `login` asks when the environment cannot confirm which company the token belongs to. Both exit `1` and save nothing; since 0.19.0 a Ctrl-C or Ctrl-D there does too, where it exited `0` with nothing printed.
+- **Fix:** run `login` again. For the company label, check `--url` and `--subdomain` first; pass `--allow-unverified-company` only where the company request fails or answers no company, since `--yes` does not answer that question. See [login](./commands/login-logout.md#overwriting-an-existing-profile), and its [Email/password flow](./commands/login-logout.md#emailpassword-flow) for the `Email:` prompt.
 
 ### `Token does not belong to the specified company`
 
@@ -129,8 +147,13 @@ Most `cotctl` errors are clear and tell you how to fix them. This page collects 
 
 ### `YAML parse error`
 
-- **Cause:** invalid YAML syntax — usually indentation or a stray character.
+- **Cause:** invalid YAML syntax — usually indentation or a stray character. Since 0.19.0, also [an integer a number cannot hold exactly](#inexact-integer).
 - **Fix:** check indentation (spaces, not tabs) and formatting. Running `cotctl validate -f <file>` points at the problem line.
+
+### `… is an integer a number cannot hold exactly — it would load as …` {#inexact-integer}
+
+- **Cause:** since 0.19.0, every command refuses a YAML file that holds an unquoted integer a number cannot hold exactly, such as `9007199254740993`, in any kind and any field, when it loads the file — before any request, with exit `1`, dry runs included. YAML used to load it as its neighbour without a word, so another number was sent: a Survey's `max: 9007199254740993` became `9007199254740992`. The message names the line: `line <N>: <integer> is an integer a number cannot hold exactly — it would load as <number>, so cotctl refuses the file rather than send another number.` An integer too large for any number reads `… — no number holds it, so cotctl refuses the file …` instead, and a literal longer than 40 characters is shown by its first 40, followed by `…`. `validate -f`, `apply -f` and each kind's `apply` prefix it with `YAML parse error in <file>:`, `validate --dir` with `YAML parse error:`, and `apply --dir` prints it under the file's entry.
+- **Fix:** write an integer within ±9007199254740991, or quote it where the field takes text. A YAML export from 0.19.0 writes such a stored integer with the digits that load back exactly; an export made earlier is refused until you write those digits — see [Export & import](./commands/export-import.md#integers-a-number-cannot-hold-exactly).
 
 ### `file:// path escapes YAML directory: <path>`
 
@@ -222,6 +245,31 @@ Most `cotctl` errors are clear and tell you how to fix them. This page collects 
 - **Cause:** the workflow names a survey the server doesn't have — in a transition's `requiredSurvey`, a StartForm's `requiredSurvey.surveyCode` or a state's `surveyTriggers[].survey`. Since 0.14.0 it is refused before the first write (exit `1`), `--dry-run` included.
 - **Fix:** apply the survey first, or add it to the `--dir` directory, which applies surveys before workflows.
 
+### `Transition target "<code>" is not a state of its state machine: …` {#transition-target-not-a-state}
+
+- **Cause:** a transition's `target` is not one of the states its state machine declares — a code no Property has, a Property none of its states holds, or a deactivated state the YAML leaves out. Its sibling, ``Transition target "<code>" is a state this YAML deactivates (`isActive: false`)…``, names a state the same YAML declares `isActive: false`. Since 0.19.0 `validate` fails both (`S3`), and every dry run and apply refuses them with exit `1` before anything is written. Before, `validate` passed them with exit `0`; the apply refused a deactivated state the YAML left out with `2` and failed one it deactivates with `1`, and it sent a code that is no state, which the server refused (`next smStates not found`) after the writes before it. A `partial: true` fragment is checked merged with the stored Workflow by the dry run and the apply, which refuse it with exit `2`.
+- **Fix:** name one of the state machine's `states[].property` as the target. To reach a deactivated state, declare it with `isActive: true`, which [needs its Property active](#state-reactivated-on-deactivated-property); to deactivate one, remove the transitions to it in the same document. See [Workflows](./resources/workflows.md#transitions).
+
+### `Transition to "<code>" has canChange "survey" and no requiredSurvey: …` {#survey-gate-without-survey}
+
+- **Cause:** a transition declares `canChange: survey` and leaves `requiredSurvey` out, empty or `null` — a gate the webclient's state editor does not save. Since 0.19.0 `validate` fails it (`S3`), and every dry run and apply refuses it with exit `1` before anything is written. The same refusal, prefixed with `State machine "<sm>", state "<state>":`, comes from the dry run and the apply for `requiredSurvey: null` written without `canChange` over a stored `survey` gate that has a Survey; `validate`, which does not read the stored gate, only warns of it (`S16`). A `partial: true` fragment that writes `requiredSurvey: null` beside `canChange: survey` is refused by the dry run and the apply with exit `2`; one that leaves `requiredSurvey` out, or writes it `""`, keeps the Survey the stored transition has.
+- **Fix:** write the code of the Survey that gates the transition, or, to drop the gate, write `canChange` — `manual` or `none` — beside `requiredSurvey: null`.
+
+### `Property "<code>" is of PropertyType "<type>", not "<type>", the PropertyType of StateMachine "<sm>": …` {#state-property-of-another-property-type}
+
+- **Cause:** a state the apply would create names a Property of another PropertyType than its state machine's, and the server creates a State only on a Property of its state machine's PropertyType. Since 0.19.0 it is refused before the prompt and before the Workflow's first write, with exit `1`, its dry run included, and `validate --remote` fails it under `R5`. The server used to refuse it with an HTTP 500 ending in `Property not found`, after the apply had written what came before it. A state the server already holds keeps its Property and is not refused.
+- **Fix:** give the state a Property of its state machine's PropertyType. See [Immutability & versioning](./resources/workflows/immutability-and-versioning.md#the-property-of-a-new-state).
+
+### `Property "<code>" is deactivated: the server creates a State only on an active Property` {#state-property-deactivated}
+
+- **Cause:** a state the apply would create names a deactivated Property — or one the same directory sets `isActive: false`. Since 0.19.0 it is refused before the prompt and before the Workflow's first write, with exit `1`, its dry run included; under `apply --dir`, the dry run and the apply also refuse it on a Property the directory writes without `isActive` while the server stores it deactivated. `validate --remote` fails it under `R5` — except, under `--dir`, on a Property the directory declares without `isActive`, which `R5` does not look up — and `validate --dir` under `X4` when the directory deactivates the Property. The server used to refuse it with an HTTP 500 after the apply had written what came before it.
+- **Fix:** reactivate the Property first, or give the state an active one. See [Immutability & versioning](./resources/workflows/immutability-and-versioning.md#the-property-of-a-new-state).
+
+### `State "<code>" of StateMachine "<sm>" is reactivated on its Property, which is deactivated, and the webclient cannot edit a State on a deactivated Property: …` {#state-reactivated-on-deactivated-property}
+
+- **Cause:** the YAML declares `isActive: true` on a state the server holds deactivated, and that state's Property is deactivated. The webclient cannot create a state on a deactivated Property, shows such a state without a name and cannot save it. Since 0.19.0 the dry run and the apply of `workflows apply`, `apply -f` and `apply --dir` refuse it before the prompt and before the Workflow's first write, with exit `1`, in a `partial: true` fragment too, with or without the state's `type`. Under `apply --dir`, a Property the directory writes with `isActive: true` counts as active, and one whose YAML leaves `isActive` out as the server stores it. In a complete Workflow, `validate -f --remote` and `validate --dir --remote` fail it under `R5`, with `… → Property "<code>" is deactivated, and the YAML reactivates its stored State on it: …` — except, under `--dir`, on a Property the directory declares without `isActive`, which `R5` does not look up. Before, the apply reactivated the state and exited `0`, and a `partial: true` fragment that left out the state's `type` was refused with exit `2`.
+- **Fix:** reactivate the Property first — in an `apply --dir` directory, with `isActive: true` on it — or declare `isActive: false` on the state to leave it deactivated. See [Immutability & versioning](./resources/workflows/immutability-and-versioning.md#the-property-of-a-new-state).
+
 ### `editable is not a schema node field`
 
 - **Cause:** a property type's schema node declares an `editable` block, which the platform drops. Refused since 0.14.0.
@@ -230,12 +278,14 @@ Most `cotctl` errors are clear and tell you how to fix them. This page collects 
 ### `<Kind> "<identifier>" is deactivated, and an update does not reactivate it.`
 
 - **Cause:** since 0.18.0 a YAML that names a deactivated state, SLA or state machine without `isActive` is refused by every apply, `--dry-run` included, with exit `2` before any write. Earlier versions tried to create it again, and the server refused the duplicate after the writes before it.
-- **Fix:** declare `isActive: true` to reactivate it and write the YAML's changes, or `isActive: false` to leave it as stored; a deactivated state can also be left out of the YAML. See [SLAs](./resources/slas.md#activating-and-deactivating) and [Immutability & versioning](./resources/workflows/immutability-and-versioning.md#states-are-permanent).
+- **Fix:** declare `isActive: true` to reactivate it and write the YAML's changes — for a state, once its Property is active: see [above](#state-reactivated-on-deactivated-property) — or `isActive: false` to leave it as stored; a deactivated state can also be left out of the YAML. See [SLAs](./resources/slas.md#activating-and-deactivating) and [Immutability & versioning](./resources/workflows/immutability-and-versioning.md#states-are-permanent).
 
 ### `VERSION_MISMATCH` — or an update that asks you to re-run the command
 
-- **Cause:** where the backend supports it (0.18.0+), once an answer of the run has announced the check, a write carries the version of the entity as `cotctl` read it, and the server saves nothing when the entity changed since — another client edited it, often while the prompt was open. The first update of a run that asked the server nothing before it — under `-y`, or in `slas apply` — carries no version and is not checked.
-- **Fix:** re-run the command: it reads the entity again. Nothing was written.
+- **Cause:** where the backend checks versions — from `release-5.13.6`, and for a Schedule from `release-5.13.7` — a write of `cotctl` 0.18.0 or later carries the version of the entity as `cotctl` read it, and the server saves nothing when the entity changed since — another client edited it, often in the webclient while the prompt was open. The message reads `<Entity> "<key>" changed on the server after cotctl read it (VERSION_MISMATCH). The update wrote nothing.` The first update of each kind in a run is not checked, unless the server answered a dry run of one before it — so an update under `-y`, which previews nothing, may not be. Since 0.19.0 the check is also made behind a proxy that compresses the server's answers, where `cotctl` took such a server for one without the check, wrote over the other change and exited `0`; and two writes of one apply to the same entity no longer fail with `VERSION_MISMATCH` when nobody else changed it.
+- **The second form**, on a Survey (0.18.0+): `Survey "<code>" was not updated (VERSION_MISMATCH): the server versions it as …, which is not the version this cotctl sends, …`. The server's Survey route builds its versions otherwise than this `cotctl` does, because it is older than this `cotctl` expects — so a re-run fails the same way until the server is updated. The Survey route and the versions this `cotctl` expects from it first shipped together, in `release-5.13.6`, so this form comes from a backend built between the two changes, not from a release up to `release-5.13.8`.
+- **What was written:** the refused update writes nothing, and the apply exits `1` — `3` when a Workflow apply had already created part of the Workflow. What the apply wrote before it stays — the documents before it and, for an SLA the apply reactivates, the reactivation when the check comes after it, which the error names.
+- **Fix:** on the first form, re-run the command: it reads the stored entity again. On the second, make the change in the webclient's Survey editor until the server is updated.
 
 ### `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE`, `SELECTOR_MISMATCH`, `INVALID_BODY`
 
@@ -271,16 +321,31 @@ These resources arrived in the 0.9–0.11 releases and have a few failure modes 
 ### `looks like a Quartz-style expression` / invalid cron
 
 - **Cause:** a Schedule's `cron` field isn't a valid **UNIX** cron expression. The most common trap is a **Quartz** expression (6 or 7 fields) — the webclient's Advanced tab pre-fills Quartz examples, and copying one as-is fails, because `cotctl` (and the scheduler) expect 5 fields: `minute hour day-of-month month day-of-week`.
-- **Fix:** drop the seconds and year fields to get a 5-field UNIX expression. `cotctl` validates the cron client-side at apply time, so you see this before the schedule lands (an invalid cron would otherwise just silently never fire). An unparseable time-zone string fails the same check — verify the `tz`/timezone value.
+- **Fix:** drop the seconds and year fields to get a 5-field UNIX expression. `cotctl` validates the cron client-side at apply time, so you see this before the schedule lands (an invalid cron would otherwise just silently never fire); since 0.19.0 `cotctl validate` checks it too, as `S12`. An unparseable time-zone string fails the same check — verify the `tz`/timezone value.
 
 ### `bots list` doesn't show the bot-type catalog anymore
 
 - **Cause:** a **breaking rename**. `cotctl bots` now manages **Bot admin** entities — the slash-commands (`/command`) users run in chat — so `cotctl bots list` lists those, not the ParametrizedBot type catalog it used to.
 - **Fix:** the type catalog moved to its own command group. Use `cotctl bot-types list` and `cotctl bot-types versions <BotType>`. The old `cotctl bots versions <BotType>` still works as a **deprecated alias** — it prints a warning and delegates to `bot-types versions` — but it will be removed in `cotctl` 1.0.0, so update your scripts now.
 
+### `routines test`
+
+Since 0.19.0 `cotctl routines test` refuses before it launches, can wait for the run, and exits `6`, `7` or `8` under `--wait`. These are the messages you are most likely to meet; [routines test](./commands/routines-test.md#exit-codes) has every exit code.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `Nothing was launched. You have <n> tests in flight: <codes>. …` (exit `2`) | `routines test` found 3 or more tests of your user still queued or running, those launched from the web app included. With `COTCTL_TOKEN`, or a profile that does not record its user, it cannot tell whose they are: it warns and launches | Wait for one to finish. Next time, launch with `--wait`, so each test ends before the next. Pass `--allow-over-limit` only once a person has approved it. See [Tests in flight](./commands/routines-test.md#tests-in-flight-the-limit-of-3) |
+| `Nothing was launched. Reading logs needs the admin-schedules-read permission, …` (exit `2`) | `--wait` reads the run's log, and your user lacks `admin-schedules-read` | Grant the permission, or drop `--wait` and read the run later with `cotctl schedules logs <TEST_code>` |
+| `Nothing was launched. This environment's backend has no log reader yet: …` (exit `2`) | `--wait` on a backend older than `release-5.13.0`, which does not serve the log | Drop `--wait` and read the run with `cotctl schedules logs <TEST_code>` until the backend is updated. Without `--wait` the test launches on any backend |
+| `The run may exist: do not launch it again before looking for it. …` (exit `1`) | The answer to the launch was unclear: a `5xx`, no answer, an answer that named no Schedule, or a Ctrl-C before the answer | Run the `Look for it:` command it prints — `cotctl schedules list --type all --code-prefix TEST_<userId>_ --limit 5`. Launch again only if the run is not there. See [An exit 1 after the launch](./commands/routines-test.md#an-exit-1-after-the-launch) |
+| `Stopped waiting … do not launch it again. Its log appears when it ends.` (exit `7`) | `--timeout`, 5 minutes by default, or a Ctrl-C ended the wait before the run was seen to finish. It may still be going | Do not launch it again. `cotctl schedules get <code>` shows its status, and the `Inspect logs:` command it prints reads the log once the run ends. Raise `--timeout` next time. See [Waiting for the result](./commands/routines-test.md#waiting-for-the-result) |
+| `The result of the run is unknown. …` (exit `8`) | The run finished, but its log is missing, incomplete or unreadable, or does not say how a stage ended — often inside a called Routine | Read the log yourself with the `Inspect logs:` command it prints: `cotctl logs get <logId> --parts results --stdout`, or `cotctl logs list --schedule <code>` when no log was found |
+| `Refusing to test: YAML declares script-executing bot type(s). …` (exit `2`) | The `-f` file has a `PBScript`, `CCJS` or `ESMCode` stage, which the test would run at once | Re-run with `--allow-script-bots` once a person has approved running that code |
+| `--context - reads the context from stdin, which leaves no terminal to confirm the run: …` (exit `1`) | `--context -` without `-y` or `--dry-run`: the pipe leaves no terminal to confirm the run on | Save the context to a file and pass `--context <file>`, or add `-y` once a person has approved the run, which acts on real records. See [The context](./commands/routines-test.md#the-context) |
+
 ### A scoped apply exits `2` on a "destructive" change
 
-- **Cause:** you ran `cotctl surveys apply` or `cotctl workflows apply` with `--dry-run --fail-on-destructive`, and the dry-run found a `danger` finding: a permission list emptied whole, or — since 0.14.0 — questions the survey update would deactivate (reported under `--json` as `survey.questions-deactivated`). That's the flag doing its job: exit code `2` means "a destructive change was detected", distinct from `1` (runtime error) and `0` (success). A `warn` finding, such as a deactivation, never changes the code.
+- **Cause:** you ran `cotctl surveys apply` or `cotctl workflows apply` with `--dry-run --fail-on-destructive`, and the dry-run found a `danger` finding: a permission list emptied whole, or — since 0.14.0 — questions the survey update would deactivate (reported under `--json` as `survey.questions-deactivated`), or — since 0.19.0, on a backend that keeps a table's removed columns (`release-5.13.8` or later) — a saved `table` column the YAML leaves out, which the apply removes, or a removed column it declares again, which the apply restores (`survey.table-column-removed`, `survey.table-column-restored`; see [Removing and restoring saved columns](./resources/surveys/question-types.md#removing-and-restoring-saved-columns)). That's the flag doing its job: exit code `2` means "a destructive change was detected", distinct from `1` (runtime error) and `0` (success). A `warn` finding, such as a deactivation, never changes the code.
 - **Fix:** if the change is intentional, apply without the gate — a real apply ignores the flag. If it isn't, you just caught a mistake before it reached the environment — review the diff. An unmodified export made with 0.13.0 or earlier can trip it: re-export first. This gate exists only on the entity-scoped applies, not on the unified `cotctl apply`.
 
 ## Still stuck?
