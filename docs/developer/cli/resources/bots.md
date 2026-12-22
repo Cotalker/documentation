@@ -253,7 +253,7 @@ cotctl bots apply -f bot.yaml -y
 
 `bots apply` exits `2` when a document is refused — by the schema or by a check on this page other than the write permission — and `1` on a runtime error: one the server returns, a stored bot that cannot be read, or a token without the write permission. A run with both exits `2`. A document the schema refuses stops the whole file before anything is sent, while a check against the stored bot refuses only its own document.
 
-- **Since 0.19.0, `cotctl apply -f` takes Bot files too**, as `cotctl apply --dir` already did. Both send the same request as `bots apply`, and `apply -f` without `-y` previews the file and asks before writing.
+- **Since 0.19.0, `cotctl apply -f` takes Bot files too**, as `cotctl apply --dir` already did. Both send the same request as `bots apply`, and `apply -f` without `-y` previews the file and asks before writing. Under `apply -f -y`, unlike `bots apply`, a document the schema refuses does not stop the others: it is refused alone, and the rest of the file is applied.
 - **Since 0.19.0, `cotctl validate` checks Bot files** against their schema, with `-f` and with `--dir` — see [the kinds `validate` checks](../commands/validate.md#kinds). It reads no bot from the server, so a check that needs the stored bot, such as a new Bot without `commands` or a rename onto a taken name, runs only in the dry run and the apply.
 - **The token you apply with needs `admin-bots-write`.** Since 0.19.0, a token without it is refused with exit `1` before anything is written, `--dry-run` included — see [Write permission](../commands/apply.md#write-permission).
 

@@ -453,7 +453,7 @@ For an ApiToken that may carry its own list of permissions, the second sentence 
 
 <a id="write-check"></a>
 
-**When the token's permissions cannot be read, the run goes on** — and so it does when the stored Group that decides a Workflow's permission cannot be read. One warning says so, tagged with its cause — `network` when no answer came, `unexpected-shape` when the answer carried no JSON or no permissions, or `http-<status>` for an HTTP error other than `401` — and `apply -q` silences it:
+**When the token's permissions cannot be read, the run goes on** — and so it does when the stored Group that decides a Workflow's permission cannot be read. One warning says so, after a `⚠` or `Warning:` prefix, tagged with its cause — `network` when no answer came, `unexpected-shape` when the answer carried no JSON or no permissions, or `http-<status>` for an HTTP error other than `401` — and `apply -q` silences it:
 
 ```
 Could not check whether this token can write (<reason>) [write-check: <cause>]. The run goes on, and the server still enforces its permissions: it may refuse a write that a preview announces.

@@ -192,7 +192,7 @@ Any other code must name an active routine of the company, and which routines co
 - **`apply -f -y`** shows no preview: it checks each document when its turn comes, against the routines stored by then, so a call to a routine an earlier document wrote passes.
 - **`apply --dir`**, its `--dry-run` and its preview count the routines that earlier documents of the directory apply, so that call passes there too.
 
-A refused document is not written, but with `-y` the documents before it in `apply -f` and `apply --dir` already are. `cotctl validate` does not check `PBScript` codes at all. The exception is [`routines test -f`](../commands/routines-test.md#testing-a-file--f): a stage that calls the file's own code runs the routine stored under that code, with a warning, and is refused when no active routine is stored under it.
+A refused document is not written, but with `-y` the documents before it in `apply -f` and `apply --dir` already are. A document the schema refuses stops the whole file under `routines apply`; under `apply -f -y` it is refused alone, and the rest of the file is applied. `cotctl validate` does not check `PBScript` codes at all. The exception is [`routines test -f`](../commands/routines-test.md#testing-a-file--f): a stage that calls the file's own code runs the routine stored under that code, with a warning, and is refused when no active routine is stored under it.
 
 </div>
 
