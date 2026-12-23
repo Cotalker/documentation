@@ -4,11 +4,13 @@ sidebar_label: 'Actions: data & integrations'
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/docs/workflows/bots/pb-create-property.md, pb-update-property.md, pb-create-user.md, pb-update-user.md, pb-switch-list.md, pb-conditional.md, pb-calendar.md, pb-google-calendar.md, pb-pdf.md, pb-pdf-extractor.md, pb-report.md, pb-sheet.md, pb-giphy.md, pb-qr-code.md, pb-payments.md, pb-llm-runner.md @ 18d0110b (2026-11-04) -->
+<!-- adapted from: repositories/cotctl/docs/workflows/bots/pb-create-property.md, pb-update-property.md, pb-create-user.md, pb-update-user.md, pb-switch-list.md, pb-conditional.md, pb-calendar.md, pb-google-calendar.md, pb-pdf.md, pb-pdf-extractor.md, pb-report.md, pb-sheet.md, pb-giphy.md, pb-qr-code.md, pb-payments.md, pb-llm-runner.md @ a589a955 (2026-12-18); trigger inputs and COTLang examples: backend-monorepo release-5.13.8 (5e8eca2ea3) -->
 
 The rest of the `PB*` catalog: creating and patching **properties and users**, small **routing helpers**, and a set of **integration** bots that reach out to external services (PDF rendering and extraction, spreadsheets, calendars, payments, Giphy, QR codes, and an LLM runner). Most share the `SUCCESS`/`ERROR` convention; the exceptions are noted per bot.
 
 Three bots here have **no `default` version** and require an explicit `version:` — `PBCalendar` (`2.0.0`), `PBReport` (`1.0.0`) and `PBSheet` (`1.0.0`, which the scheduler does not run; see [PBSheet](#pbsheet)).
+
+The examples below build their dynamic values in COTLang — `$VALUE#<key>` for the run's input, `$OUTPUT#<stage>#<key>` for an earlier stage's result, `$JOIN` for a value inside a text, and `|` for a path — as [Values in `data` are COTLang](./index.md#values-in-data-are-cotlang) explains. Unless a comment says otherwise, an example is a bot on a State transition, whose input is the Task that changed state, at the root: `$VALUE#_id` is its id and `$VALUE#channel` its Channel. Other slots hold other keys — see [What data a bot sees](./index.md#what-data-a-bot-sees-value--data). A `{{…}}` placeholder is not COTLang: it reaches the bot as literal text, on both engines.
 
 ## PBCreateProperty
 
@@ -48,7 +50,7 @@ Key parameters: `propertyId`, `body` (array of `{ op, path, value }`; each path 
     body:
       - op: "replace"
         path: "/display"
-        value: "Acme S.A. (renamed)"
+        value: "Acme S.A."    # parentheses here would fail the stage on COTLang v3
   next:
     SUCCESS: ""
     ERROR: ""
@@ -92,7 +94,7 @@ Key parameters: `userId` (required); optionally `jobTitle`, `properties` (**repl
   name: PBUpdateUser
   version: "2.0.0"
   data:
-    userId: "{{user._id}}"
+    userId: "$VALUE#assignee"   # the Task's assignee
     isActive: false
   next:
     SUCCESS: ""
@@ -113,7 +115,8 @@ Branches: `__NONE__` (empty selection), or a dynamic key matching `process[0]`.
 - key: s1
   name: PBSwitchList
   data:
-    data: "{{answer.statusList}}"   # COTAnswerData
+    # A bot in state.surveyTriggers: the answer's entry for the status_list question.
+    data: "$VALUE#sentAnswer|data|[find=>identifier=status_list]"
   next:
     __NONE__: s_nothing_selected
     approved: s_approve_flow
@@ -133,7 +136,7 @@ Key parameters: `condition` (any value; `!!condition` decides).
 - key: s1
   name: PBConditional
   data:
-    condition: "{{answer.approved}}"
+    condition: "$VALUE#assignee"    # TRUE when the Task has an assignee
   next:
     "TRUE": s_continue        # quoted: YAML reads a bare TRUE key as a boolean
     "FALSE": ""
@@ -184,12 +187,12 @@ Key parameters: `title`, `location`, `description`, `initialDate` (ISO), `organi
   data:
     title: "Kickoff"
     location: "Remote"
-    description: "PO {{task._id}}"
-    initialDate: "{{startsAt}}"
+    description: "$JOIN# #PO#($VALUE#_id)"
+    initialDate: "$VALUE#startDate"      # the Task's start date: give it one first
     endMinutes: 30
-    organizer: "{{user._id}}"
+    organizer: "6a000000000000000000beef"   # a user with an email in the GSuite domain
     invitedById:
-      - "{{task.assignee}}"
+      - "$VALUE#assignee"
   next:
     SUCCESS: ""
     ERROR: ""
@@ -208,11 +211,11 @@ Key parameters: `localFile` **or** `url` (mutually exclusive; `url` must match t
   name: PBPdf
   version: "4.0.0"
   data:
-    localFile: "{{stages.s_html.filePath}}"   # from PBTemplate
-    fileName: "po-{{task._id}}.pdf"
+    localFile: "$OUTPUT#s_html#filePath"   # the result of the PBTemplate stage s_html
+    fileName: "$JOIN##po-#($VALUE#_id)#.pdf"
     context:
-      channel: "{{task.channel}}"
-      group: "{{task.taskGroup}}"
+      channel: "$VALUE#channel"
+      group: "6a000000000000000000a0a0"    # the Group, not the TaskGroup: a Task holds no Group
   next:
     SUCCESS: ""
     ERROR: ""
@@ -257,7 +260,7 @@ Key parameters: `answerUUID`.
   name: PBReport
   version: "1.0.0"
   data:
-    answerUUID: "{{answer.uuid}}"
+    answerUUID: "$VALUE#sentAnswer|uuid"   # a bot in state.surveyTriggers
   next:
     SUCCESS: ""
     ERROR: ""
@@ -298,7 +301,7 @@ Branches: `DEFAULT` (the GIF was found and sent to the channel).
   name: PBGiphy
   data:
     search: ["congratulations"]
-    channel: "{{task.channel}}"
+    channel: "$VALUE#channel"
   next:
     DEFAULT: ""
 ```
@@ -316,7 +319,7 @@ Key parameters: `qrcode` (the string to encode).
   name: PBQRCode
   version: "2.0.0"
   data:
-    qrcode: "https://app.cotalker.com/tasks/{{task._id}}"
+    qrcode: "$JOIN##https://example.com/tasks/#($VALUE#_id)"
   next:
     SUCCESS: ""
     ERROR: ""
@@ -340,8 +343,8 @@ Key parameters (all required unless noted): `type` (`mall`/`normal`), `service`,
     paymentMethod: "WEBPAY"
     amount: 25000
     currency: "CLP"
-    buyerName: "{{user.names}} {{user.lastName}}"
-    buyerEmail: "{{user.email}}"
+    buyerName: "$VALUE#buyer_name"     # in a Routine whose dataType declares buyer_name
+    buyerEmail: "$VALUE#buyer_email"   # in a Routine whose dataType declares buyer_email
     buyerNationalId: "12345678-9"
     sellerName: "Acme S.A."
     sellerEmail: "billing@acme.cl"

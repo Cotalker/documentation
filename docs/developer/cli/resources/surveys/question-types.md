@@ -7,6 +7,7 @@ displayed_sidebar: developer
 <!-- source: repositories/cotctl/src/transformers/simplified.transformer.ts, src/schemas/survey.schema.ts, docs/surveys/question-types/*.md @ a9168d68 (2026-10-23) -->
 <!-- the `table` section: repositories/cotctl/docs/surveys/question-types/table.md, src/lib/survey-validator.ts @ a9168d68 (2026-10-23) -->
 <!-- a `table` text column's `max` and `min`: repositories/cotctl/src/transformers/simplified.transformer.ts, src/lib/survey-validator.ts, src/lib/constants.ts, docs/surveys/question-types/table.md @ acc260a9 (2026-11-14) -->
+<!-- 0.19.0: removing and restoring a table's saved columns, a saved column's type in the server's words — repositories/cotctl/src/lib/table-column-removal.ts, src/lib/survey-validator.ts, src/lib/survey-remote-checks.ts, src/lib/apply-helpers.ts, docs/surveys/question-types/table.md @ a589a955 (2026-12-18) -->
 
 Cotalker offers 14 question types. Every question shares the [common fields](../surveys.md#questions) — `type`, `identifier`, `label`, and the optional `help`, `required`, `isReadOnly`, `conditionalDisplay`, `exec`. This page covers what's *specific* to each type: the extra fields it needs and the gotchas worth knowing before you author one.
 
@@ -331,20 +332,62 @@ In the simplified format a column that leaves out `max` is compared with the 100
 
 <div className="alert alert--warning">
 
-**Four edits are refused once a table has been applied**, and they fail before anything is written — `apply --dry-run` refuses them exactly as `apply` does:
+**Three edits are refused once a table has been applied**, and they fail before anything is written — `apply --dry-run` refuses them exactly as `apply` does:
 
 - removing the table, or changing its `identifier`;
-- removing a column, or changing its `identifier`;
 - changing a saved column's type — including `date` → `date_time` and `number` → `rating`, which do not change the type name;
 - reordering, renaming or removing a saved option of a `listquestion` column, or editing its label.
+
+Up to 0.18.0 a fourth was refused too: removing a column, or changing its `identifier`. Since 0.19.0, on a backend that keeps removed columns (`release-5.13.8` or later), that removes the column after a count and, without `-y` and outside `apply --dir`, a question. An older backend still refuses it with exit `2`. See [Removing and restoring saved columns](#removing-and-restoring-saved-columns).
 
 **Renaming is not among them.** The frozen field is the `identifier`, of the table as much as of a column — a `label` changes freely. The one exception is a saved *option*, whose label is frozen alongside its value, because the two are parallel by index and touching either re-labels answers already stored.
 
 Still editable on a saved column: `label`, `help` and `min`/`max`. Adding a **new** column is fine, and so is **appending** options after the existing ones on a `listquestion` column — an append cannot re-label anything, because every saved option keeps its index.
 
-`cotctl` enforces these, not the backend: the API accepts all four and loses the answers silently.
+`cotctl` enforces these, not the backend, which accepts them and loses the answers silently — except that a backend that keeps removed columns (`release-5.13.8` or later) refuses a new content type for a saved column itself. Since 0.19.0 `cotctl` words that refusal as the server does, whatever the backend, after what changed:
+
+```
+table "<table>": column "<column>" changes its type (<from> → <to>). The type of a saved column of this table cannot change; keep its type and options, or add a column with another identifier.
+```
+
+A new mode on a saved column (`date` → `date_time`, `number` → `rating`), which only `cotctl` refuses, keeps its own message. A number column stored with a `subtype` its type does not take, such as a legacy `short_text`, reads as `number`: since 0.19.0 a YAML that declares it as a `textnumber` applies again, where it was refused as a change of type.
 
 </div>
+
+#### Removing and restoring saved columns
+
+**New in 0.19.0, on a backend that keeps removed columns — `release-5.13.8` or later.** A saved column the YAML leaves out is **removed**, and so is one whose `identifier` changes, which also adds a new column. Up to 0.18.0, `surveys apply`, `apply -f` and `apply --dir` refused both with exit `2`. Such a backend keeps the cells stored under a removed column, which no column shows, and a copy of the column, so the column can come back.
+
+**Removing a column.** `surveys apply`, `apply -f` and `apply --dir`, `--dry-run` included, ask the server how many answers have data in each removed column, one request per table, and print a `DANGER` finding:
+
+```
+Table "<table>": column "<column>" is removed. <count> answers have data in it: the server keeps their cells, but no column shows them. "<column>" can only be declared again in this table with the same type, which restores the column.
+```
+
+Past the server's limit of 500 answers with data, the count reads `At least <count>`. The finding also names the other columns whose scripts read the removed one. An interactive apply asks `⚠ Remove the table columns above and proceed with the apply?` (`⚠ Remove and restore the table columns above and proceed with the apply?` when it also restores one); `-y` skips the question, `apply --dir` never asks it, and `surveys apply --dry-run --fail-on-destructive` exits `2`. A pipeline that relied on the old refusal to stop a removal now gates on `surveys apply --dry-run --fail-on-destructive`, or keeps the column in the YAML; under `-y` or `apply --dir` the column is removed.
+
+- **Against an older backend the removal is still refused**, with exit `2`, under `-y` and `--skip-remote-validation` too, because every answer would lose the column's cells the next time it is edited: `Table "<table>": column "<column>" cannot be removed: this server does not keep the cells of a removed column, so each answer would lose them the next time it is edited. Keep it in the YAML.`
+- **A count that fails refuses the survey with exit `1`**, sending nothing. When the server answers `500`, the message names the likeliest cause: the 3-second limit the server puts on the count, which a table with many answers can reach on every attempt.
+- **Remove no column until the webclient shows a table's removed columns.** The survey builder of a webclient older than `release-23.11.7` does not list them, and a column added there with the identifier and type of a removed one restores it with the builder's values, `required` included.
+
+**Restoring a column.** Declaring a removed column's `identifier` again restores it when its type is the stored one: the same type, the same mode (a date with or without time; a number's `subtype`) and, on a `listquestion` column, the saved options as an exact prefix, with new options only appended. The cells stored under it show again. The column comes back as the server kept it, under what the YAML declares: each key the YAML writes is sent as written, and each one it leaves out takes the stored value — its `help`, scripts, translations, `min` and `max`, and the fields the simplified format has no key for, such as `hideEmpty` — instead of the format's default. `required` is never taken from the stored copy, so the column comes back not required. On a selection column, a stored `max` comes back as 1, and so does a stored `min` above 1, since a cell takes one selection.
+
+A restore is a `DANGER` finding too, with its count — `Table "<table>": column "<column>" is restored, after being removed on <date>. <count> answers have data in it, and their cells show under it again.` — followed by the keys the column takes from its stored copy with a value other than the default. An interactive apply asks `⚠ Restore the table columns above and proceed with the apply?`. A count that fails does not stop a restore: the finding says so, without a number. A stored copy the simplified format cannot read, such as one whose `code` is not valid JSON, draws a warning instead: each key the YAML leaves out then takes its default. Export the survey after the apply, so its YAML matches what is stored.
+
+These restores are refused before anything is sent, with exit `2` by the apply and its dry run and with exit `1` by `validate --remote` (except on a `partial: true` survey, whose restores only the apply checks), which also warns of a restore; `--skip-remote-validation` does not skip them:
+
+- **another content type** — `This identifier belonged to a deleted column of this table; restore it with its type or choose another identifier.`
+- **another mode, or other saved options** — `The type of a saved column of this table cannot change; keep its type and options, or add a column with another identifier.`
+- **`required: true`** — the rows added while the column was removed have no value in it, and the server refuses a table with an empty required cell. Restore it without `required`, as the webclient does, and mark it required once those cells have a value.
+- **a text `min` or `max` the YAML leaves out** whose stored value breaks the rules of a declared one — above 1000, a `max` below 1 or a fraction, or a `min` above the `max`. The message names the bound; declare it in the YAML.
+
+Declare a restored column between the columns it was between. A removed column keeps its place among the saved ones, so restoring it anywhere else is a reorder of the saved columns, with the cost described above: the finding says where the column goes, and in a table with 500 or more answers with data the survey is refused, with exit `2`. A `partial: true` document always puts a restored column last, so in such a table declare the survey in full.
+
+Under `--legacy-replace` the answer count and the column's stored copy do not cover a table whose `_id` the YAML does not carry, which the simplified format never does: such an update is refused anyway when it changes something (see [Surveys → Replacing a survey whole](../surveys.md#replacing-a-survey-whole)). Where the YAML carries the table's `_id`, `--legacy-replace` sends a restored column as the YAML writes it, without its stored copy, and checks it that way, so it can refuse a restore `validate --remote` accepts, or accept one it refuses. Where the server merges the update, `cotctl` checks the columns the server reports it removed and restored against the ones it predicted, and reports any other as a `DANGER` finding. When the server itself refuses a removed column's identifier, a saved column's new type or a reorder as it saves the survey — the table changed after `cotctl` read it — the apply exits `2` with the server's message. `surveys export` never writes a removed column; it names each one on stderr instead:
+
+```
+Table "<table>" has a removed column the export does not write: "<column>" (removed on <date>). Declaring it again with its type restores it.
+```
 
 <div className="alert alert--warning">
 

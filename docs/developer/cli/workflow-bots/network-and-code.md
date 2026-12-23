@@ -4,7 +4,7 @@ sidebar_label: Network & code
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/docs/workflows/bots/nw-request.md, nw-bot-v2-v3.md, ccjs.md, esm-code.md, pb-script.md @ 18d0110b (2026-11-04) -->
+<!-- source: adapted from repositories/cotctl/docs/workflows/bots/nw-request.md, nw-bot-v2-v3.md, ccjs.md, esm-code.md, pb-script.md @ a589a955 (2026-12-18), whose examples still use Mustache placeholders; COTLang engines and bots: backend-monorepo release-5.13.8 -->
 
 This family is the workflow's connection to the outside world and its escape hatch when no first-party bot fits:
 
@@ -19,6 +19,8 @@ cotctl workflows apply -f workflow.yaml -c <profile> --allow-script-bots
 ```
 :::
 
+The examples below read the run's input with `$VALUE#<key>`. Which keys that input holds depends on what runs the bot, so a comment beside each says which one it assumes — see [What each engine resolves](../resources/workflows/cotlang.md#what-each-engine-resolves). A `{{…}}` placeholder is not COTLang: it reaches the bot as literal text, on both engines.
+
 ## NWRequest
 
 Generic HTTP request (GET/POST/PATCH/PUT/DELETE/OPTIONS) with optional Cotalker internal auth, query strings, JSON body and a dry-run mode.
@@ -28,6 +30,7 @@ Key parameters: `url`, `method`, `headers` (optional), `defaultAuth` (attach the
 Branches: `SUCCESS` (status < 400), `ERROR` (≥ 400 after retries, or transport error).
 
 ```yaml
+# A bot on a transition: the saved Task is at the root of $VALUE
 - key: s1
   name: NWRequest
   version: "2.0.0"
@@ -36,11 +39,10 @@ Branches: `SUCCESS` (status < 400), `ERROR` (≥ 400 after retries, or transport
     method: "POST"
     defaultAuth: false
     headers:
-      Authorization: "Bearer {{secret.token}}"
       Content-Type: "application/json"
     body:
-      taskId: "{{task._id}}"
-      status: "{{task.status1.code}}"
+      taskId: "$VALUE#_id"
+      state: "$VALUE#smState"
     simulation: false
   next:
     SUCCESS: ""
@@ -63,13 +65,14 @@ Key parameters: `process` (v2 bot process name), `channel`, `messages` (only the
 Branches: `SUCCESS`, `ERROR`.
 
 ```yaml
+# A stage of a Routine whose dataType declares channel_id and message, the Message as an object
 - key: s1
   name: NWBotV2V3
   data:
     process: "legacy-classifier"
-    channel: "{{task.channel}}"
+    channel: "$VALUE#channel_id"
     messages:
-      - "{{lastMessage}}"
+      - "$VALUE#message"
   next:
     SUCCESS: ""
     ERROR: ""
@@ -98,7 +101,7 @@ Branches: `SUCCESS` (Lambda `status=success`), `ERROR`.
   data:
     useDefaultCotalkerAuth: true
     data:
-      taskId: "{{task._id}}"
+      taskId: "$VALUE#_id"     # a bot on a transition: the saved Task is at the root
     src: |
       const computed = data.taskId.length;
       return { computed };
@@ -145,7 +148,7 @@ Branches: `SUCCESS`, `ERROR`.
         return { rows: parsed.data.length };
       }
     data:
-      csv: "{{stages.s_fetch.body}}"
+      csv: "$VALUE#csv"        # in a Routine whose dataType declares csv
   next:
     SUCCESS: ""
     ERROR: ""
@@ -159,7 +162,11 @@ Gotchas:
 
 <div className="alert alert--warning">
 
-**A `|` in the `src` of a `CCJS` or `ESMCode` stage can empty it.** On COTLang v2, the default engine, the bot engine reads `src` through COTLang and splits it on `|`, so a `||` in the script empties it and the stage fails with `"src" is required` — for a `CCJS` stage as for an `ESMCode` one. Only COTLang v3 (`version: "v3"` on the bot) leaves `src` as written. Since 0.18.0 `validate` warns of it on a Workflow's bots (`S10`), and the dry run and the apply of Workflows, Routines, SLAs, Schedules and Bots warn of it too; a bot on v3 is not warned of. `cotctl` adds no `version` to a Bot it creates, so a Bot created without one runs on v2 — only an SLA's `pb.version` defaults to `v3` on create.
+**On COTLang v2, a script's `src` is read through COTLang too.** COTLang v2, the default engine, resolves every string of a stage's `data`, the `src` of a `CCJS` or `ESMCode` stage included. A `|` outside parentheses or brackets makes the whole `src` resolve to `undefined`, so a `||` there empties it: a `CCJS` stage on its default version or `2.0.0` runs an empty script, and one on `2.0.1` or later, or an `ESMCode` stage, fails with `"src" is required`. Inside a pair, as in `if (a || b)`, it stays as written. A `)` or `]` that closes nothing, as in `log(':)')`, crashes the engine: the run fails without any per-stage result. COTLang v2 has no escape: write `a || b` as a ternary (`a ? a : b`), and build a stray `)` or `]` with `String.fromCharCode(41)` or `String.fromCharCode(93)`. See [COTLang](../resources/workflows/cotlang.md#reserved-characters).
+
+**COTLang v3 leaves the `src` of a `CCJS` or `ESMCode` stage as written**, when it is a string. Any other `src` in a stage's `data` — on another stage type, or one that is not a string — is parsed like the rest of `data`, where an `=` or a `#` fails the stage.
+
+`cotctl` warns of any `|` in the `src` of a `CCJS` or `ESMCode` stage (`S10`): `validate` on the bots of a Workflow (0.18.0+) and of a Routine, an SLA, a Schedule and a Bot (0.19.0+), and the dry run and the apply of all five. Since 0.19.0 the warning also says which `|` empties the `src` on COTLang v2 (it already asked for the ternary); it still fires on any `|`. A bot whose `version` is `"v3"`, `"3"` or `3` is not warned of. `S10` looks only at the `src` of those two stage types: it says nothing of a `src` in another stage's `data`, which COTLang v3 parses. `cotctl` adds no engine `version` to a bot it creates, a Bot's `parametrizedBot` included: only an SLA's `pb.version` defaults to `v3` on create.
 
 </div>
 
@@ -167,7 +174,7 @@ Gotchas:
 
 Loads a packaged `COTPBScript` by `code` and runs its `parametrizedBot` body through the controller with your `data` as input. Returns a `{ key → result }` dictionary from each stage of the wrapped script. **Gated by `--allow-script-bots`.**
 
-Key parameters: `code` (the pbscript code to look up), `data` (input forwarded to the wrapped script — one key per entry of the routine's `dataType`). `data.data` is **required**: write `data: {}` when the routine takes no input, and never put an input beside `code`, where it doesn't reach the routine. Since 0.14.0 every apply refuses a new `PBScript` stage without it — see [Required `data` entries](./index.md#required-data-entries).
+Key parameters: `code` (the pbscript code to look up), `data` (input forwarded to the wrapped script — one key per entry of the routine's `dataType`). The Routine reads each input with `$VALUE#<key>`, on COTLang v2 and v3 alike. `data.data` is **required**: write `data: {}` when the routine takes no input, and never put an input beside `code`, where it doesn't reach the routine. Since 0.14.0 every apply refuses a new `PBScript` stage without it — see [Required `data` entries](./index.md#required-data-entries).
 
 Branches: `SUCCESS` (the wrapped script produced at least one stage result), `ERROR` (the wrapped script produced no stage result).
 
@@ -181,7 +188,7 @@ Branches: `SUCCESS` (the wrapped script produced at least one stage result), `ER
   data:
     code: "my-custom-pbscript"
     data:
-      taskId: "{{task._id}}"
+      task_id: "$VALUE#_id"    # a bot on a transition: the saved Task is at the root
   next:
     SUCCESS: ""
     ERROR: notify_failure     # a stage that tells a channel the team watches
@@ -190,4 +197,5 @@ Branches: `SUCCESS` (the wrapped script produced at least one stage result), `ER
 Gotchas:
 
 - **`ERROR` is taken only when the Routine returns no result.** A run that crashes inside the Routine stops this run as `UNHANDLED_ERROR` without taking any branch, and on `2.0.0` so does a script that is not found (an unknown `code`); on the default version, an unknown `code` makes the run fail without taking any branch. A Routine that ends on one of its own `ERROR: ""` branches still returns results, so this stage takes `SUCCESS`. Handle a failure inside the Routine that has it — see [Give every stage that can fail an error path](../resources/routines.md#give-every-stage-that-can-fail-an-error-path).
+- **An input the Routine marks `required` is only warned of, and only on a Workflow.** The dry run and the apply of a Workflow — `apply` and `workflows apply` — warn of a `PBScript` stage whose `data.data` lacks such an input, and never refuse it. `validate` does not check it, nor do the dry run and the apply of a Bot, an SLA, a Schedule or a Routine: compare `data.data` with the Routine's `dataType` yourself (`cotctl routines get <code>`).
 - `PBScript` is for **reusable, named** bot bundles. For ad-hoc JavaScript prefer `CCJS` or `ESMCode` (also gated).

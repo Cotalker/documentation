@@ -6,6 +6,7 @@ displayed_sidebar: developer
 
 <!-- source: repositories/cotctl/src/commands/workflows.ts, src/schemas/workflow.schema.ts, src/resources/workflow.resource.ts (~208-221), docs/workflows/yaml-structure.md @ a9168d68 (2026-10-23) -->
 <!-- taskExportPermissions: repositories/cotctl/src/schemas/workflow.schema.ts, src/lib/apply-helpers.ts, src/lib/update-plan.ts, src/lib/dry-run-destructive.ts, docs/workflows/yaml-structure.md @ acc260a9 (2026-11-14) -->
+<!-- transitions and a new state's Property (0.19.0): repositories/cotctl/src/schemas/workflow.schema.ts, src/lib/offline-checks.ts, src/lib/apply-helpers.ts, src/lib/directory-validator.ts, src/resources/workflow.resource.ts @ a589a955 (2026-12-18); a stored state reactivated (refused) or left active (warned) on a deactivated Property: src/lib/apply-helpers.ts, src/lib/validate-remote.ts, src/commands/validate.ts @ baf1d96d (2026-12-18); 0.18.0: src/resources/state-machine.resource.ts, src/lib/workflow-activation.ts @ release-0.18.0; server: backend-monorepo packages/svc-core/server/api/v1/task/validation/sm-state-machine.validate.ts @ 5e8eca2ea3 -->
 
 A **workflow** models a process: a task that moves through a series of states, from creation to closure. Workflows are the most powerful — and the most structured — resource in Cotalker. You rarely write one from scratch: [`cotctl workflows scaffold`](../commands/scaffolding.md) generates a correct skeleton, and this page explains what that skeleton contains so you can customize it with confidence.
 
@@ -148,6 +149,10 @@ stateMachines:
           - target: po_rejected
             canChange: survey
             requiredSurvey: survey_rejection_reason
+      - property: po_approved      # every target is a state of this state machine
+        type: closed
+      - property: po_rejected
+        type: closed
 ```
 
 **The asset.** `asset.type` is `unique` or `generic`. A `generic` asset **must name its Property** in `asset.property` — one Property code, written as a one-entry list as `workflows export` writes it:
@@ -161,15 +166,34 @@ stateMachines:
 
 Since 0.14.0 a generic asset without `asset.property`, or with `property: []`, is refused by `validate` and every apply (exit `1`) — the server refuses to save it, and before, that surfaced mid-apply as a server error. `asset.property` takes **one** code on any asset; a list of two or more is refused too. On a `unique` asset it stays optional, and `property: []` clears it.
 
-Each state corresponds to a [Property](./properties.md). Its `type` is one of `new`, `in-progress`, `closed`. A state also takes `isActive` (0.18.0+, no default): `false` deactivates it after the update, and `true` reactivates a deactivated one — see [Immutability & versioning](./workflows/immutability-and-versioning.md#states-are-permanent). An `initialState` that names none of its state machine's states is refused before any write since 0.18.0 — it used to be skipped without a word. A transition's `canChange` controls how it fires:
+Each state corresponds to a [Property](./properties.md); a state the apply creates needs an active Property of its state machine's `propertyType` (0.19.0+, see [The Property of a new state](./workflows/immutability-and-versioning.md#the-property-of-a-new-state)). Its `type` is one of `new`, `in-progress`, `closed`. A state also takes `isActive` (0.18.0+, no default): `false` deactivates it after the update, and `true` reactivates a deactivated one, whose Property must be active (0.19.0+, [refused otherwise](./workflows/immutability-and-versioning.md#the-property-of-a-new-state)) — see [Immutability & versioning](./workflows/immutability-and-versioning.md#states-are-permanent). An `initialState` that names none of its state machine's states is refused before any write since 0.18.0 — it used to be skipped without a word. A transition's `canChange` controls how it fires:
 
 | `canChange` | Meaning |
 |---|---|
 | `manual` (default for a new transition) | A user triggers it from the task UI |
-| `survey` | The user must complete a survey first — set `requiredSurvey` to its code |
+| `survey` | The user must complete a survey first — set `requiredSurvey` to its code, which is required since 0.19.0 (see [Transitions](#transitions)) |
 | `none` | Only automation/system can trigger it (e.g. auto-closure) |
 
 State machines also support a `requiredSurvey` (a StartForm that gates task creation), and states support `subtask` and `surveyTriggers` slots — all of which can carry automation **bots**. Those slots have preserve/replace/delete rules you must understand before editing a live workflow; the [Merge semantics](./workflows/merge-semantics.md) page covers them — including `partial: true` (0.14.0+), which edits one state, transition or bot stage without restating the rest.
+
+### Transitions
+
+**New in 0.19.0.** A transition is held to what the webclient's state editor lets you save:
+
+- **Its `target` is a state of the same state machine** — the `property` of one of the states that state machine declares. A code no Property has, or a Property none of its states holds, is refused with `Transition target "<code>" is not a state of its state machine: write one of its states[].property`, and the message adds that a deactivated state must be declared with `isActive: true` to be a target. A state the same YAML declares `isActive: false` is no target either: `Transition target "<code>" is a state this YAML deactivates (…), and a transition must reach an active state`. To deactivate a state, remove the transitions to it in the same document.
+- **`canChange: survey` names its Survey.** A survey gate whose `requiredSurvey` is left out, empty or `null` is refused with `Transition to "<code>" has canChange "survey" and no requiredSurvey: write the code of the Survey that gates it`.
+
+`validate -f` and `validate --dir` fail both (`S3` under `--json`), and `workflows apply`, `apply -f` and `apply --dir` refuse them, `--dry-run` included, with exit `1` before anything of the Workflow is written — see [validate](../commands/validate.md#schema-checks). Earlier versions passed both with exit `0` in `validate`. The apply sent such a target as written, which the server refused after the writes before it — with `next smStates not found` when the target was a State's id — and stored a survey gate with no Survey. A transition to a deactivated state the YAML left out exited `2`, and one to a state the YAML deactivated exited `1`, as a state in use; both now exit `1` from the check above. All of this holds for a complete document. A `partial: true` fragment may target a stored state it does not list and keep a stored Survey it does not write, so `validate` refuses only a `canChange: survey` written beside `requiredSurvey: null`, and the apply refuses what the merged document still breaks with exit `2` — see [When the merged document is refused](./workflows/merge-semantics.md#when-the-merged-document-is-refused).
+
+**Clearing a transition's Survey.** `requiredSurvey: null` clears the stored Survey, while a `canChange` the YAML leaves out keeps the stored one. Over a stored survey gate that has a Survey, the two together would store the gate without it, so since 0.19.0 every dry run and the apply of a document without `partial: true` refuse that transition, with exit `1` before anything of the Workflow is written. A `partial: true` fragment is refused with exit `2`, as its merged document (see [When the merged document is refused](./workflows/merge-semantics.md#when-the-merged-document-is-refused)). The message of a complete document reads `State machine "<sm>", state "<state>": Transition to "<code>" has canChange "survey" and no requiredSurvey: …`. Write `canChange` beside the `null`: `manual` or `none` drops the gate with its Survey. (`canChange: manual` alone keeps the stored Survey on the transition, since an omitted `requiredSurvey` keeps it.)
+
+- When the stored states cannot be read, such a transition is refused too, with exit `1`: `State machine "<sm>": could not check that the transitions that clear requiredSurvey leave no survey gate without one: …`.
+- A stored gate that already has no Survey is sent unchanged and exits `0`, and so does an apply under `--legacy-replace-workflows`, which sends the omitted `canChange` as `manual`.
+- `validate` does not read the stored gate: it warns of every such transition under `S16`, and the file still passes. Under `--json` each is a `warn` entry in the file's `issues`, and a file that otherwise passes counts as `warn` in `summary`.
+
+**Under `partial: true`**, `validate` checks the fragment alone, so it refuses only `canChange: survey` with `requiredSurvey: null`: a fragment's `target` may be a stored state it does not list, and its gate may keep the stored Survey. Every dry run and the apply check the fragment merged with the stored workflow, and refuse what the merge still lacks with exit `2` — see [When the merged document is refused](./workflows/merge-semantics.md#when-the-merged-document-is-refused).
+
+**What `workflows export` writes for them.** It lists the active states only, so it names on stderr each stored transition whose target is not among the states it writes — a deactivated state, or one that is gone — since applying that YAML again is refused. It leaves `canChange` out of a stored survey gate that has no Survey, with a warning, so re-applying the export keeps the gate as stored — except where the apply creates the state or the transition, or runs under `--legacy-replace-workflows`, which both write `canChange: manual`. Write the Survey's code in `requiredSurvey` to give the gate one.
 
 ### Card labels, task extensions and the default tab
 
@@ -259,7 +283,8 @@ cotctl workflows apply -f workflow.yaml -c acme --dry-run --fail-on-destructive
 - `--diff <off|compact|verbose>` sets the before/after verbosity (default `compact`). `verbose` also lists what a state machine with nothing to change keeps — `= cardLabels (preserved)`, say — under its `No changes` line.
 - `--fail-on-destructive` exits with code `2` when the dry-run finds a danger-severity change (requires `--dry-run`).
 - `--rollback` deactivates anything created during a partial apply if it fails partway. It leaves the workflow's TaskGroup deactivated: re-apply the workflow with `isActive: true` at its root to reactivate it.
-- Since 0.18.0, a state that names a Property that does not exist — or a state machine whose `propertyType`, or its asset's Property, does not resolve — is refused before the prompt and before the first write, with exit `1`, as its dry run does. It used to be refused after the Group and TaskGroup were written: a partial apply, exit `3`.
+- Since 0.18.0, a state that names a Property that does not exist — or a state machine whose `propertyType`, or its asset's Property, does not resolve — is refused before the prompt and before the first write, with exit `1`, as its dry run does. It used to be refused after the Group and TaskGroup were written: a partial apply, exit `3`. Since 0.19.0 the same holds for a state the apply would create on a deactivated Property or on a Property of another PropertyType — see [The Property of a new state](./workflows/immutability-and-versioning.md#the-property-of-a-new-state).
+- Since 0.19.0, a stored state the YAML reactivates with `isActive: true` on a deactivated Property is refused before the prompt and before the workflow's first write, with exit `1`, since the webclient cannot edit a state on a deactivated Property. The dry run reports the same refusal, and `validate --remote` fails it under `R5` in a complete workflow. Reactivate the Property first, or declare `isActive: false` to leave the state deactivated. A stored state that was already active and stays so on a deactivated Property only draws a warning from the dry run and the apply, which `--quiet` drops — see [The Property of a new state](./workflows/immutability-and-versioning.md#the-property-of-a-new-state).
 - `--yes` skips confirmations; `--json` emits one result object per line.
 
 ## A dependency note
