@@ -5,6 +5,7 @@ displayed_sidebar: developer
 ---
 
 <!-- source: repositories/cotctl/src/commands/bot-types.ts, src/resources/bot-type.resource.ts, src/lib/known-bot-types.ts @ 82e613d (2026-10-10) -->
+<!-- routines test -f: repositories/cotctl/src/commands/routines.ts (readDraft → refuseRoutineScriptStages) @ 6eac7798 (2026-12-22) -->
 
 When you write an automation graph — inside a [bot](./bots.md), a [routine](./routines.md), an [SLA](./slas.md), or a [schedule](./schedules.md) — each stage names a **bot type** in its `name` field: `PBMessage`, `PBCreateTask`, `FCEach`, `PBScript`, and so on. `cotctl bot-types` is the read-only lens onto that catalog: which types exist, which versions each one has registered, and whether it has a default.
 
@@ -71,7 +72,7 @@ The typical loop when building an automation:
 3. Write the stage — omit `version` to take the default, or pin `version: "<x>"` (quoted) if there's no default or the default doesn't report failures on `ERROR`, as with `PBEmail` and `PBMessage` (see [Give every stage that can fail an error path](./routines.md#give-every-stage-that-can-fail-an-error-path)).
 4. `cotctl <resource> apply --dry-run` — the version is checked against the catalog again as a safety net.
 
-A handful of types (`PBScript`, `CCJS`, `ESMCode`) execute arbitrary JavaScript. They appear in the catalog like any other, but **every** apply that declares one — a workflow, a bot, a routine, an SLA, a schedule, `apply -f` or `apply --dir` — is refused before any write unless you pass `--allow-script-bots`. (The exit code of that refusal differs by command; see [CI/CD](../ci-cd.md#one-failure-whose-code-depends-on-the-command-you-entered-through).)
+A handful of types (`PBScript`, `CCJS`, `ESMCode`) execute arbitrary JavaScript. They appear in the catalog like any other, but **every** apply that declares one — a workflow, a bot, a routine, an SLA, a schedule, `apply -f` or `apply --dir` — is refused before any write unless you pass `--allow-script-bots`. (The exit code of that refusal differs by command; see [CI/CD](../ci-cd.md#one-failure-whose-code-depends-on-the-command-you-entered-through).) From 0.19.0, `cotctl routines test -f` refuses a file that declares one too — with exit `2` and nothing launched, because the test would run that code at once — unless you pass `--allow-script-bots`. A stored routine tested by its `code` is run as stored, and `--allow-script-bots` without `-f` is refused, also with exit `2`.
 
 ## A recent rename
 
