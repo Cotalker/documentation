@@ -4,7 +4,7 @@ sidebar_label: Tutorials
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/docs/{bots,routines,schedules,slas,property-types,properties}/, repositories/cotctl/src/commands/{bots,routines,schedules,slas,property-types,properties,surveys,workflows,validate,apply}.ts, repositories/cotctl/examples/{bots,routines,properties}/ @ 18d0110b (2026-11-04) -->
+<!-- source: repositories/cotctl/docs/{bots,routines,schedules,slas,property-types,properties}/, repositories/cotctl/src/commands/{bots,routines,schedules,slas,property-types,properties,surveys,workflows,validate,apply}.ts, repositories/cotctl/examples/{bots,routines,properties}/ @ 18d0110b (2026-11-04); validate kinds and routines test: src/commands/{validate,routines}.ts, src/lib/offline-checks.ts @ d49bd6bf (2026-12-17); Bot create without parametrizedBot: src/resources/bot.resource.ts, examples/bots/bot-minimal.yaml @ a589a955 (2026-12-18); backend: repositories/backend-monorepo/packages/svc-core/server/api/api.register.ts, repositories/backend-monorepo/packages/svc-core/server/api/v1/bot/{validation-schemas/bot-validators.ts,comm/bot.v3.ts}, repositories/backend-monorepo/packages/svc-core/server/api/v1/message/message.bot.controller.ts @ 5e8eca2ea3 (release-5.13.8) -->
 
 The reference pages tell you *what* each command does. This page shows you *how* they fit together, with complete, follow-along recipes for the things you'll actually do on a project. Each recipe lists what you need before you start and what success looks like, so you can tell when it worked.
 
@@ -116,7 +116,7 @@ cotctl validate --workflow ordenes_compra -c dev
 
 ## Recipe 6 — Ship a slash-command bot
 
-A **Bot admin** owns the `/<command>` shortcuts operators type in the chat. This recipe takes you from an empty file to a working `/hola`.
+A **Bot admin** owns the `/<command>` shortcuts operators type in the chat. This recipe takes you from an empty file to a `/hola` command a Channel runs.
 
 **What you'll need:** a working profile with Bot-admin access.
 
@@ -133,24 +133,30 @@ commands:
     isActive: true
 ```
 
+This example leaves out `parametrizedBot`, the Bot's stage graph, and not every company accepts that on a create. A company with `enableSecurity` on requires `parametrizedBot` to create a Bot: there `validate` and the dry run pass, and the apply fails with the backend's refusal (exit `1`), because neither checks what the company enforces. A company without it stores the Bot with an empty graph. To create it in any company, add a stage graph, as `examples/bots/bot-with-survey-command.yaml` does. An update never needs one.
+
 ```bash
-# 1. Pre-flight offline. Bots are NOT handled by `cotctl validate` — run
-#    apply in dry-run mode instead. It Zod-validates the file (and any
-#    embedded ParametrizedBot) and previews the change without applying it.
+# 1. Pre-flight offline: since 0.19.0 `cotctl validate` checks Bot files
+#    against their schema, with no request.
+cotctl validate -f bot.yaml
+
+# 2. Dry-run: it also checks the file against the environment (the embedded
+#    ParametrizedBot's bot versions, for one) and previews the change
+#    without applying it.
 cotctl bots apply -f bot.yaml -c acme --dry-run
 
-# 2. Apply for real
+# 3. Apply for real
 cotctl bots apply -f bot.yaml -c acme -y
 
-# 3. Test it: open any chat and type
+# 4. Test it: add the bot to a Channel, then type in that Channel
 #    /hola
 ```
 
-**What success looks like:** step 2 reports the bot created, and typing `/hola` in the chat triggers it. There is no `cotctl bots test` command — you exercise a bot by invoking its slash-command from the chat.
+**What success looks like:** step 3 reports the bot created, and typing `/hola` in a Channel that holds the bot starts a run of its `parametrizedBot`. A bot that is not `global` answers only in the Channels whose bots include it, and `cotctl` has no command that adds a bot to a Channel; with `global: true` it answers in every Channel of its company instead. This minimal bot has no stages, so its run posts nothing in the chat: give it a stage graph, as `examples/bots/bot-with-survey-command.yaml` does, to see `/hola` answer. There is no `cotctl bots test` command — you exercise a bot by invoking its slash-command from the chat.
 
 <div className="alert alert--info">
 
-`cotctl validate -f` only understands `Survey`, `PropertyType`, `Property`, `JobTitle`, `Workflow`, `AccessRole`, and `User` files. For **Bot**, **Routine**, **Schedule**, and **SLA** files, the equivalent offline check is `<family> apply --dry-run`, which validates the YAML before it mutates anything.
+Since 0.19.0, `cotctl validate` — `-f` and `--dir` — checks **Bot**, **Routine**, **Schedule**, **SLA** and **Webhook** files against their schemas too, as it checks the other seven kinds; earlier versions failed them as an unknown kind, and `<family> apply --dry-run` was the only check before a write. `validate` makes no request without `--remote`, and with it checks only that the token can write these five kinds, so the dry run still checks what only the environment knows — the bot versions in its catalog, the Routines a `PBScript` stage names — before it writes anything.
 
 </div>
 
@@ -199,17 +205,21 @@ body:
 A failed send goes to `notify_failure` instead of ending the run unnoticed — see [Give every stage that can fail an error path](./resources/routines.md#give-every-stage-that-can-fail-an-error-path).
 
 ```bash
-# 1. Dry-run then apply (routines, like bots, aren't covered by `cotctl validate`)
+# 1. Validate offline (0.19.0+), then dry-run and apply
+cotctl validate -f rutina.yaml
 cotctl routines apply -f rutina.yaml -c acme --dry-run
 cotctl routines apply -f rutina.yaml -c acme -y
 
 # 2. Fire it once to confirm it works. --dry-run prints the payload without
-#    running it; drop --dry-run to execute for real — this has REAL side
+#    launching it; drop --dry-run to execute for real — this has REAL side
 #    effects (it posts the message, and would create/transition tasks if the
-#    routine did that).
+#    routine did that). --wait (0.19.0+) waits for the run and exits 0 when
+#    no stage's ERROR stopped it, 6 when it failed.
 cotctl routines test rutina_saludo_simple -c acme --dry-run
-cotctl routines test rutina_saludo_simple -c acme
+cotctl routines test rutina_saludo_simple -c acme --wait
 ```
+
+Since 0.19.0 you can also try the file before step 1 applies it: `cotctl routines test -f rutina.yaml -c acme --wait` runs it as written, without saving it — with the same real side effects. `--wait` needs backend `release-5.13.0` or later and the `admin-schedules-read` permission; on an older backend drop it, and read the run with `cotctl schedules logs` and the `TEST_` code the test printed. See [routines test](./commands/routines-test.md).
 
 Now schedule it. The schedule's `body` invokes the routine through a `PBScript` stage:
 
@@ -258,7 +268,7 @@ cotctl schedules apply -f sched.yaml -c acme -y --allow-script-bots
 cotctl schedules logs sched_saludo_diario -c acme -l 25 --op executed
 ```
 
-**What success looks like:** the routine `test` posts the message, the schedule applies clean, and after the first cron tick `schedules logs` shows an `executed` entry.
+**What success looks like:** the routine `test` exits `0` and posts the message, the schedule applies clean, and after the first cron tick `schedules logs` shows an `executed` entry.
 
 <div className="alert alert--warning">
 

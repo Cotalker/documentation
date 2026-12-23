@@ -4,7 +4,7 @@ sidebar_label: Property types
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/commands/property-types.ts, src/schemas/property-type.schema.ts, src/resources/property-type.resource.ts, docs/property-types/ @ a9168d68 (2026-10-23) -->
+<!-- source: repositories/cotctl/src/commands/property-types.ts, src/schemas/property-type.schema.ts, src/resources/property-type.resource.ts, src/lib/{property-type-tags,survey-tags,tags-filter,property-type-update,keyed-patch}.ts, docs/property-types/ @ a589a955 (2026-12-18) -->
 
 A **property type** is a schema — it defines the shape of a class of data. Its list of `schemaNodes` are the fields; each [property](./properties.md) of that type fills those fields in. If a property type is a table definition, a property is a row. This page is the deep reference for the type side and the `cotctl property-types` command; for the type-vs-instance mental model and the property side, start with [Properties & types](./properties.md).
 
@@ -43,6 +43,7 @@ schemaNodes:
 | `schemaNodes` | No | The field definitions (keys must be unique) |
 | `isActive` | No | Defaults to `true` on create; an update that omits it keeps the stored value |
 | `displayTranslations`, `propertyImportPermissions`, `hierarchyLevel` | No | Localised label; the permission codes required to import properties of this type in bulk (with none, nobody can); hierarchy depth |
+| `tags` | No | Free labels, up to 20 (0.19.0+). An update that omits it keeps the stored ones; `tags: []` clears them. See [Tags](#tags) |
 
 ## Schema nodes: the fields
 
@@ -164,13 +165,44 @@ How `hidden: true` treats `viewPermissions` differs between create and update:
 - **On update** (since 0.14.0), a written `viewPermissions` travels as written, even next to `hidden: true`, and a YAML that omits both the list and `hidden: true` keeps the stored permissions — before 0.14.0 such an update wiped them. Only `hidden: true` **without** a `viewPermissions` list sends an empty one, and `apply` warns, naming the permissions it removes. Write `viewPermissions: []` to remove them on purpose.
 - **So an update that writes `hidden: true` without a `viewPermissions` list hides a visible type**: the empty list it sends is what the webclient reads as hidden. (Earlier versions of this page said it left the type visible.)
 
+## Tags
+
+**New in 0.19.0. The server stores the tags of a property type from backend release-5.13.8 on** — see [On an older backend](#on-an-older-backend) for what happens before it.
+
+```yaml
+kind: PropertyType
+code: location
+display: Location
+tags:
+  - planta_norte
+  - ventas
+```
+
+Tags are free labels that classify a type, and [`property-types list --tags`](#filtering-by-tag) filters by them. They are stored and validated by the same rules as a [survey's tags](./surveys.md#tags), except for the reserved names:
+
+- **The server stores every tag in snake_case ASCII**, and `cotctl` sends and compares that form: `Ventas 2024` is stored as `ventas_2024`. A tag written in another form, or one that stores like an earlier tag of the list, passes with a warning naming the form the server keeps. `validate` reports it as `S13` (see [validate](../commands/validate.md#schema-checks)); the dry run and the apply warn too, unless they refuse the batch first, as they do when the token cannot write PropertyTypes (see [Write permission](../commands/apply.md#write-permission)).
+- **A list the server would refuse fails before it is sent**: more than 20 distinct tags or more than 100 entries, a tag with fewer than 2 letters or digits once accents and symbols are dropped, a tag longer than 200 characters as written or 50 once stored, or a reserved name. `validate` exits `1`; the dry run and the apply exit `1`, or `2` for a `partial: true` document, its dry run included. The dry run and the apply may first read what the token can write.
+- **Eight names are reserved**, since the server computes them from where the type is used: `workflow_asset`, `workflow_state`, `workflow_tag`, `workflow_field`, `survey_multiple_choice`, `survey_table_multiple_choice`, `user_job_title_field` and `collection_field`. None of them can be written, nor anything stored as one of them, such as `Workflow state`. `trigger`, `start_form` and `bot_command`, which a survey reserves, are free here.
+- **An update that omits `tags` keeps the stored ones, and `tags: []` clears them.** `property-types export` writes `tags` only when the type stores some, so an exported file never clears the tags of the type it is applied to, and re-applying the export leaves them as they are.
+- **The computed names are not part of a type's YAML.** `cotctl` never asks the server for them, so `get --json`, `list --json` and `export` carry the stored `tags` alone.
+
+### On an older backend
+
+A backend older than release-5.13.8 stores no tags of a property type, and what happens depends on the write:
+
+- a create drops the key without a word;
+- an update through the keyed route warns that `tags` is not a field the server stores, and an update that changes nothing else is reported `unchanged`;
+- an update through the old route — with `COTCTL_LEGACY_PATCH` set to `1` (or `true`, `yes`, `on`), or on a server without the keyed route — fails whole, its other fields included, with a 403 on the path `/tags`;
+- `property-types list --tags` exits `1` instead of listing every type — see [Filtering by tag](#filtering-by-tag).
+
 ## Working with property types
 
 ```bash
 # Read
 cotctl property-types list                       # active (default)
 cotctl property-types list --all                 # include inactive
-cotctl property-types list --search loca         # min 3 chars
+cotctl property-types list --search loca         # min 3 chars; also the start of a tag (backend release-5.13.8+)
+cotctl property-types list --tags planta_norte   # types carrying a tag (0.19.0+, backend release-5.13.8+)
 cotctl property-types get location
 cotctl property-types export location -o location.yaml
 cotctl property-types export -o all-types.yaml   # every type, multi-doc
@@ -184,6 +216,12 @@ cotctl property-types deactivate location
 ```
 
 `apply` takes `-f/--file` (required), `--dry-run`, `-y/--yes` and, since 0.18.0, `--json`, and handles multi-document files. There's no delete — `deactivate` (setting `isActive: false`) is the removal path.
+
+What changed in 0.19.0:
+
+- **A type's YAML takes `tags`**, and `list` filters by them — see [Tags](#tags) and [Filtering by tag](#filtering-by-tag).
+- **The dry run of an update shows a node's object field as the server keeps it.** For `validators`, `displayTranslations`, `visualization` or an object `default`, the `--dry-run` of `property-types apply`, `apply -f` and `apply --dir` shows the stored object completed with what the YAML writes, since an update keeps the keys the YAML leaves out. With `validators: {arrayMax: 3}` over a stored `arrayMin: 1` it shows `arrayMin` kept beside the new `arrayMax`, where it showed only `{"arrayMax":3}`, which read as removing `arrayMin`. Under `--json`, the `after` of that `diff` entry holds the completed object, and its `field` and `kind` do not change: a script that read `after` as the body sent now finds the stored keys in it too.
+- **A node's `arrayMin` and `arrayMax` now bound the properties of the type on a list of any `basicType`**, before anything is written — see [Properties → List length on any `basicType`](./properties.md#list-length-on-any-basictype).
 
 What changed in 0.18.0:
 
@@ -200,6 +238,21 @@ Since 0.15.0, `export` leaves out a node's `min`, `max`, `arrayMin` and `arrayMa
 **A `COTProperty` node's `subType` isn't checked at apply time.** If a node points at a property type that doesn't exist yet, `cotctl` accepts it and it fails at runtime. Apply the referenced type first — in a directory apply, order your files so dependencies come first.
 
 </div>
+
+### Filtering by tag
+
+**New in 0.19.0, on backend release-5.13.8 or later.**
+
+```bash
+cotctl property-types list --tags "Planta Norte" --tags ventas
+cotctl property-types list -s "Planta Nor"
+```
+
+- **`--tags <tag>` lists the types that carry a tag**, sent in the form the server stores, so `--tags "Planta Norte"` finds `planta_norte`. Repeat the flag for several tags: a type with any of them is listed. `-s` and `--all` still apply beside it. It also takes the [reserved names](#tags) the server computes, such as `workflow_asset`, and lists whatever the server resolves for them.
+- **A filter the server would refuse stops before any request**, with `Invalid --tags: …` and exit `1`: a tag with no letter or digit once accents and symbols are dropped, one longer than 200 characters as written or 50 once stored, more than 20 distinct tags, or more than 100 entries.
+- **`-s` also finds a type by the start of one of its stored tags**, matched in the snake_case form of the term: `-s "Planta Nor"` finds a type tagged `planta_norte`. The term still needs 3 characters. When the server finds nothing, the search `cotctl` then runs itself still looks only at the display and the code.
+- **The table and the text output of `get` do not show the tags**; their `--json` does.
+- **A backend older than release-5.13.8 ignores the filter.** When a type it answers carries no `tags`, the command prints nothing on stdout, says on stderr that the server did not filter, and exits `1` — with `-s` too, even when its search finds nothing. A filter that names a reserved name is not checked this way.
 
 ## Apply order
 

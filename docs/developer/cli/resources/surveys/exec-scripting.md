@@ -5,6 +5,7 @@ displayed_sidebar: developer
 ---
 
 <!-- source: repositories/cotctl/docs/surveys/exec-hooks.md, exec-contexts.md, exec-commands.md, exec-network-request.md, src/schemas/survey.schema.ts, src/lib/survey-validator.ts @ a9168d68 (2026-10-23) -->
+<!-- 0.19.0: a stage's context in the raw format, and the update notice of a stage without one — repositories/cotctl/src/transformers/raw.transformer.ts, src/transformers/simplified.transformer.ts, src/lib/survey-stage-context.ts, src/lib/apply-helpers.ts @ a589a955 (2026-12-18) -->
 
 Exec scripting is how a survey does things a static form can't: pre-fill a field from the current user, validate an answer against a business rule, call an external API when a button is pressed. Each question can carry an `exec` block with small JavaScript functions that run at defined points in its lifecycle.
 
@@ -52,6 +53,13 @@ Each hook accepts three fields:
 - `context` — a comma-separated string of the contexts to inject (see below).
 - `button` — **only valid on `onPlay`** — configures the trigger button.
 
+### A stage with a `src` needs a `context`
+
+The webclient's survey builder reads the `context` of every stage that has a `src`, and cannot open a question or `table` column whose stage lacks one — an empty `context: ''` is enough. Separately, a question's `preload` or `onDisplay` with a `src` and no `context`, or an empty one, never runs, because the webclient does not register it; `validate` warns about that one.
+
+- **What `cotctl` sends.** The simplified format sends `context: ''` for a stage whose YAML leaves it out, except a stage that keeps the `src` of a stored stage without a `context`, so it replaces a stored `context` the YAML leaves out with `''`. Since 0.19.0 the raw (`chat`) format sends `context: ''` too, for a stage that is new or whose `src` changes, and keeps a stored `context` the YAML leaves out, which an update that wrote the whole survey used to erase. `--legacy-replace`, which keeps nothing stored, sends `context: ''` for every stage with a `src` that leaves it out. To clear a stored `context`, write `context: ''`.
+- **What an update tells you** (0.19.0+). A survey update names each `exec` stage left with a `src` and no `context`, as stored, in the questions and `table` columns it changes, and says which `context` to declare: `"user#me"` when a question's `preload` or `onDisplay` is among them, `''` otherwise. The dry run prints it, and so does the apply, before it asks for confirmation; `-q` drops it.
+
 ### The `onPlay` button
 
 ```yaml
@@ -90,7 +98,7 @@ You can also read other answers in the same survey with `responses#<identifier>`
 
 A `table` column's `exec` runs in each cell, once per row, and differs from a question's in two ways:
 
-- **Only `preload` and `validate` run in a cell.** The webclient never runs a column's `onDisplay`, `onPlay`, `postsave` or `onSubmitSuccess`. Both formats still send them, so `validate` and every apply warn about each one that carries code or a context. Since the server never parses a column's exec either, the simplified format only **warns** about a syntax error in any stage a cell never runs — these four and `onChange`, `presave`, `filter` — and still refuses one in `preload` or `validate`; the raw format refuses a syntax error in every stage of a column. A cell runs the column's `preload` with `src` alone, so it needs no `context` and draws no warning about a missing one.
+- **Only `preload` and `validate` run in a cell.** The webclient never runs a column's `onDisplay`, `onPlay`, `postsave` or `onSubmitSuccess`. Both formats still send them, so `validate` and every apply warn about each one that carries code or a context. Since the server never parses a column's exec either, the simplified format only **warns** about a syntax error in any stage a cell never runs — these four and `onChange`, `presave`, `filter` — and still refuses one in `preload` or `validate`; the raw format refuses a syntax error in every stage of a column. A cell runs the column's `preload` with `src` alone, so it needs no `context` to run and `validate` does not warn about a missing one — though the survey builder still needs one to open the column (see [A stage with a `src` needs a `context`](#a-stage-with-a-src-needs-a-context)).
 - **The `context` sees only the cell's own row.** `responses#self` is the cell, `responses#<identifier>` names another column of the same table, and `responses#parent#<identifier>` is looked up inside the row too. A root question, the table itself, or a column of another table resolves empty in the cell, and each gets its own warning. The reverse holds too: on a question outside the table, `responses#<column>` resolves empty, since a question's context sees the table as one question and never its rows; `validate` and every apply warn about it, naming the table the column belongs to. The static contexts (`user#me`, `task#self`, …) work as on a question.
 
 None of these warnings changes the exit code.

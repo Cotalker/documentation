@@ -5,6 +5,7 @@ displayed_sidebar: developer
 ---
 
 <!-- source: repositories/cotctl/src/commands/login.ts, src/commands/logout.ts, docs/authentication.md @ 18d0110b (2026-11-04) -->
+<!-- the login without a browser, its output, and the company-mismatch code of routines test (0.19.0): repositories/cotctl/src/commands/{login,routines}.ts, src/lib/{login-flow,confirm-prompt,shell-quote}.ts, CHANGELOG.md @ 6eac7798 (2026-12-22); the missing -c error: src/lib/config.ts @ 6eac7798 -->
 
 Now that `cotctl` is installed, it needs to know *which Cotalker environment to talk to* and *who you are*. This page explains how authentication works, walks you through your first login, and introduces **profiles** — the concept that lets you safely juggle several environments.
 
@@ -39,18 +40,22 @@ If the browser doesn't open on its own, `cotctl` prints the URL in the terminal 
 
 ### Logging in without a browser
 
-On a server, in CI, or any headless environment where no browser is available, add `--no-browser` to log in with email and password instead:
+On a server you reach over SSH, or any terminal where no browser is available, add `--no-browser` to log in with email and password instead. It asks for them at the terminal, so a CI job, which has none, uses `--token` (see [CI/CD](./ci-cd.md)).
 
 ```bash
 cotctl login --url https://web.cotalker.com --subdomain acme --no-browser
 ```
 
+Before the prompts it prints the API URL it discovered from `--url`. Nothing appears while you type the password:
+
 ```
 Email: admin@acme.com
-Password: ********
+Password:
 
 Logged in as admin@acme.com (company: 64a1b2c3...)
-Profile saved as "acme"
+API token "cotctl-admin-..." created (expires ...).
+Revoke at https://web.cotalker.com/admin/apitokens
+Profile saved as "acme" to /home/you/.cotctl/config.json
 Use with: cotctl surveys list -c acme
 ```
 
@@ -86,7 +91,7 @@ cotctl surveys export my_survey -c acme
 If you forget it, `cotctl` stops and tells you:
 
 ```
-Error: --company/-c is required. Use 'cotctl profile list' to see available profiles.
+Error: --company/-c is required. Use 'cotctl profile list' to see available profiles. To run without a profile, set COTCTL_TOKEN and COTCTL_API_URL.
 ```
 
 That error is a feature, not a nuisance: it's the guardrail that keeps a staging change from landing in production.
@@ -126,10 +131,10 @@ This is worth setting on any job that can write. It is the same guardrail `-c` g
 <a id="company-mismatch-exit-codes"></a>
 The refusal exits non-zero, but **the code depends on the command**:
 
-- **`2`** from `apply`, `bots apply`, `jobtitles apply`, `routines apply`, `slas apply`, `surveys apply`, `users apply`, `webhooks apply`, `users list`, `surveys export`, `schedules logs`, `webhooks list` and `webhooks logs` — and from `logs list` and `logs pull`, unless a `--workflow`, `--state`, `--sla`, `--bot` or `--schedule` filter has to be looked up first;
+- **`2`** from `apply`, `bots apply`, `jobtitles apply`, `routines apply`, `routines test` (since 0.19.0), `slas apply`, `surveys apply`, `users apply`, `webhooks apply`, `users list`, `surveys export`, `schedules logs`, `webhooks list` and `webhooks logs` — and from `logs list` and `logs pull`, unless a `--workflow`, `--state`, `--sla`, `--bot` or `--schedule` filter has to be looked up first;
 - **`1`** from every other command, including `properties apply`, `property-types apply`, `roles apply`, `schedules apply`, `workflows apply` and `logs get`.
 
-**A script should test for non-zero, not for a specific code.** `schedules logs`, `webhooks list` and `webhooks logs` moved from `1` to `2` in 0.16.0. The check runs only on a run without `-c`, which takes its credential from the environment.
+**A script should test for non-zero, not for a specific code.** `schedules logs`, `webhooks list` and `webhooks logs` moved from `1` to `2` in 0.16.0, and `routines test` in 0.19.0. The check runs only on a run without `-c`, which takes its credential from the environment.
 
 <div className="alert alert--warning">
 

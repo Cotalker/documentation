@@ -5,6 +5,7 @@ displayed_sidebar: developer
 ---
 
 <!-- source: repositories/cotctl/src/commands/login.ts, src/commands/logout.ts, docs/commands/login.md, docs/commands/logout.md @ 18d0110b (2026-11-04) -->
+<!-- the prompts and their Ctrl-C, Ctrl-D and Ctrl-Z (0.19.0): repositories/cotctl/src/commands/login.ts, src/lib/profile-overwrite.ts, src/lib/confirm-prompt.ts, CHANGELOG.md @ 6eac7798 (2026-12-22) -->
 
 These two commands open and close your connection to a Cotalker environment. If you've already read the [Authentication](../authentication.md) page, you've met `login` — this page is the complete reference for both commands, including every option and the less common cases like on-premise environments.
 
@@ -67,9 +68,13 @@ Profile "acme" already exists. Overwrite? (y/N) n
 Error: Login cancelled — the existing profile "acme" was not overwritten.
 ```
 
-With no terminal attached (a pipe, a CI job), it fails immediately unless `--yes` is given, with `Profile "<name>" already exists and there is no terminal to confirm the overwrite on.` Since 0.18.0 `login` counts as having a terminal only when stdin, stdout and stderr all are and `CI` is unset, empty, `0`, `false` or `no`, as every other command does — it used to look at stdin alone. The one case asked after authenticating is a profile that another process saved while `login` ran: by then the browser and password flows have minted their token, so a cancellation names the token it leaves behind — and since 0.18.0 a Ctrl-C or Ctrl-D there cancels as an `n` does, with exit `1`, where it exited `0` with nothing printed.
+Since 0.19.0 a Ctrl-C or Ctrl-D at that question cancels the same way, with exit `1`, where it exited `0` with nothing printed — so a script read it as a successful login.
+
+With no terminal attached (a pipe, a CI job), it fails with exit `1` before any request unless `--yes` is given, with `Profile "<name>" already exists, so overwriting it needs a confirmation, and there is no terminal to answer it on: …` and a line naming `--yes` and `--profile`. Since 0.18.0 `login` counts as having a terminal only when stdin, stdout and stderr all are and `CI` is unset, empty, `0`, `false` or `no`, as every other command does — it used to look at stdin alone. The one case asked after authenticating is a profile that another process saved while `login` ran: by then the browser and password flows have minted their token, so a cancellation names the token it leaves behind — and since 0.18.0 a Ctrl-C or Ctrl-D there cancels as an `n` does, with exit `1`, where it exited `0` with nothing printed.
 
 Since 0.18.0, a login that the company check refuses, or that you cancel at the unverified-company question, no longer leaves an ApiToken behind, and `--subdomain ""` — or one of blanks only — fails with exit `1` before any request, where a login that could not read the company back saved a profile with a blank label.
+
+That question, `Save the profile with an unverified company label? (y/N)`, comes when the environment cannot confirm which company the token belongs to. Any answer but `y` or `Y` cancels with `Login cancelled — the company behind this token could not be confirmed.` and exit `1` — since 0.19.0 a Ctrl-C or Ctrl-D too, where it exited `0` with nothing printed. `--yes` does not answer it; `--allow-unverified-company` does.
 
 ### Browser flow (the default)
 
@@ -81,11 +86,17 @@ This opens your browser on the Cotalker authentication page, you approve access,
 
 ### Email/password flow
 
-When there's no browser available — a server, a CI runner — add `--no-browser` and you'll be prompted for credentials in the terminal:
+When there's no browser available — a server you reach over SSH, say — add `--no-browser` and you'll be prompted for credentials in the terminal:
 
 ```bash
 cotctl login --url https://web.cotalker.com --subdomain acme --no-browser
 ```
+
+`login` asks for `Email:` and then `Password:`. It needs a terminal: without one it fails before asking anything — after the request that discovers the API URL, unless `--api-url` is given — with exit `1`, and names `--token`, the form a pipeline uses (see [CI/CD](../ci-cd.md)).
+
+- **Nothing appears while you type or paste the password**, not even asterisks (0.19.0+). Earlier versions printed every character, where it stayed in the terminal's scrollback and in any recording of the session. A password pasted together with its Enter is sent at once.
+- **A Ctrl-C or Ctrl-D at `Email:` cancels** with `Login cancelled.` and exit `1` (0.19.0+), where it exited `0` with nothing printed. A Ctrl-C at `Password:` exits `1`; a Ctrl-D there ends the password as Enter does.
+- **After Ctrl-Z and `fg`, the login goes on** (0.19.0+), where it exited `0` without logging in. At `Password:` the prompt comes back empty: type the whole password again.
 
 ### On-premise environments
 

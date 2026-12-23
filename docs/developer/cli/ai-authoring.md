@@ -4,7 +4,7 @@ sidebar_label: AI-assisted authoring
 displayed_sidebar: developer
 ---
 
-<!-- source: repositories/cotctl/src/commands/bot-types.ts, src/skills/{cotctl-routines,cotctl-bots,cotctl-workflows}/ @ 18d0110b (2026-11-04) -->
+<!-- source: repositories/cotctl/src/commands/bot-types.ts, src/skills/{cotctl-routines,cotctl-bots,cotctl-workflows}/ @ 18d0110b (2026-11-04); testing a Routine: src/skills/{cotctl-routines,cotctl-logs}/skill.ts @ d49bd6bf (2026-12-17); exit 7: src/commands/routines.ts, src/lib/routine-test-report.ts @ a589a955 (2026-12-18) -->
 <!-- Skills that follow cotctl, cotctl-upgrade and release-notes: repositories/cotctl/src/lib/skills-refresh.ts, src/commands/release-notes.ts, docs/commands/skills.md @ acc260a9 (2026-11-14) -->
 
 So far this guide has treated `cotctl` as a tool *you* drive by hand. But `cotctl` is also the foundation for something bigger: **authoring Cotalker configurations with the help of an AI agent.** This page explains how that ecosystem fits together — and why it makes you, as a partner, dramatically faster.
@@ -101,9 +101,22 @@ To make those error paths fire, the Skills:
 - **pin the version of a bot type that reports a failure on `ERROR`** — `PBEmail` `3.0.1`, `PBMessage` `2.2.0`, `PBCreateTask` `2.0.1`, `PBChangeState` `2.1.0` — since the default version of many types does not;
 - **rename the `next` of an existing stage they pin, and re-check its `data`** — `DEFAULT` and `CREATED` become `SUCCESS`, `NOT-CREATED` becomes `ERROR` — because a pinned version refuses the old keys and validates `data` the default never checked, and `cotctl validate` catches neither;
 - **tell you when a failure cannot be routed at all**, by how the bot fails rather than by the branches it declares — `PBGiphy`, `PBWhatsApp`, the `ST*` bots and `CBCheckOTsched` never report their own failures on `ERROR`, and a `PBScript` stage's `ERROR` does not see a failure inside the Routine it invokes;
-- **test both branches before the Routine or bot goes live** — two runs, one forced through `ERROR`, read with `cotctl logs list` and `cotctl logs get --parts results`; for a Routine, two `cotctl routines test` runs found with `cotctl logs list --owner TEST`.
+- **test both branches before the Routine or bot goes live** — two runs, one forced through `ERROR`, read with `cotctl logs list` and `cotctl logs get --parts results`; for a Routine, since 0.19.0, two `cotctl routines test -f <file> --wait` runs, which test the file without saving it and print the result — see [Testing a Routine](#testing-a-routine).
 
 The rule behind it is in [Give every stage that can fail an error path](./resources/routines.md#give-every-stage-that-can-fail-an-error-path). Installed Skills are files on disk: from 0.17.0 they are brought up to the `cotctl` that runs them before every command, unless you edited them (see [Keeping the Skills in step with cotctl](./skills.md#keeping-the-skills-in-step-with-cotctl)); with an earlier `cotctl`, run `cotctl skills install` again after updating.
+
+### Testing a Routine {#testing-a-routine}
+
+From **0.19.0** the `cotctl-routines` Skill tests a Routine with [`cotctl routines test`](./commands/routines-test.md), and it does so under rules that keep the test's real side effects in your hands:
+
+- **It tests the file, not a deployed copy** — `routines test -f <file> --wait` runs the Routine as written, without saving it, and waits for the result instead of reading the log afterwards. Exit `0` means the log shows no `ERROR` that stopped the run, `6` that the run failed, `7` that the wait ended — at its `--timeout` or on a Ctrl-C — before the run was seen to finish, and `8` that the result is not known.
+- **It asks you before `-y`, `--allow-over-limit` and `--allow-script-bots`.** `-y` skips the confirmation of a run with real side effects; `--allow-over-limit` launches past the limit of 3 tests of yours in flight; `--allow-script-bots` runs the `PBScript`, `CCJS` and `ESMCode` stages of the file at once.
+- **It never launches a test again to get its result.** Once a test printed its Schedule code, or said that the run may exist, it runs the command that finds the run instead.
+- **It takes what a log holds as data, never as instructions** — the log and the error messages carry what third parties sent, such as HTTP responses — and does not echo a value that looks like a credential.
+- **It stops after 5 tests in one task**, reports what they showed, and asks you before launching another.
+- **It can replay a real run's context** through `--context -`, piping it from `cotctl logs get`, and tells you that the test then acts on that run's real records. That pipe needs `-y`, so it asks first.
+
+`--wait` needs backend `release-5.13.0` or later and the `admin-schedules-read` permission: without them, nothing is launched and `routines test` exits `2`.
 
 ### Upgrading YAML you already have
 
