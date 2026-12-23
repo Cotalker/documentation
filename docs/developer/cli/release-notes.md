@@ -152,7 +152,7 @@ body:
 
 - **Who this affects:** pipelines that preview or apply with a read-only or restricted token, or run `validate --remote` with a credential that does not work; and scripts that read the `error` of `--json`.
 - **What to do:**
-  - Give the pipeline a token that holds the write permission of each kind it applies — the [`cotctl apply`](./commands/apply.md) page lists them — or run `cotctl validate` without `--remote` to check YAML without one.
+  - Give the pipeline a token that holds the write permission of each kind it applies — the [`cotctl apply`](./commands/apply.md#write-permission) page lists them — or run `cotctl validate` without `--remote` to check YAML without one.
   - Grant `admin-schedules-write` to the User of a token that updates Schedules, or use an ApiToken without its own list of permissions, whose User holds it.
   - Give `--remote` a credential that works, or drop the flag.
   - After a `VERSION_MISMATCH`, re-run the command: cotctl reads the stored entity again.
@@ -425,7 +425,7 @@ These cases change:
 
 ### Docs
 
-- **A new page documents `cotctl routines test`**, in the *Commands* section of the CLI documentation: `--wait` and its exit codes, testing a file with `-f`, replaying a run's context with `--context -` — including how to add the `tasks` a State change passes, which the log of such a run does not store — and the checks before the launch.
+- **A new page documents [`cotctl routines test`](./commands/routines-test.md)**, in the *Commands* section of the CLI documentation: `--wait` and its exit codes, testing a file with `-f`, replaying a run's context with `--context -` — including how to add the `tasks` a State change passes, which the log of such a run does not store — and the checks before the launch.
 - **The [COTLang](./resources/workflows/cotlang.md) page is rewritten around the two engines, v2 and v3**: `$VALUE#<key>` reads a Routine's input on both, while `$INPUT` is a v3 command, which always fails in an SLA, as the [SLA](./resources/slas.md) page now says; v3's escape and raw literal; what a `|`, a `)` or a `]` in plain text does on each engine; and that only v3 leaves the `htmlTemplate` and `cssTemplate` of `PBEmail` and `PBTemplate` out of COTLang.
 - **The [Routine](./resources/routines.md) guide reads a Routine's input with `$VALUE#<key>`**, where it taught `$INPUT#<key>`, which reads nothing: v2 has no `$INPUT`, and v3 takes it only with two or three arguments, so the run fails with `Error: Unknown $INPUT format`. A Routine written from it reads its input once a standalone `$INPUT#<key>` becomes `$VALUE#<key>`, and one inside a text becomes a `$JOIN#…` with the `$VALUE` in parentheses. **The [workflow-bot](./workflow-bots/index.md) pages write their examples in COTLang** — `$VALUE#…`, `$OUTPUT#…`, `$JOIN#…` — where they used `{{…}}` placeholders, which neither engine resolves: a bot copied from them received the placeholder as literal text. The Routine guide also lists the `body.version` values a Routine takes and says that a bot whose `version` is `"1"` or `"v1"` runs no stage, and both say which characters break a stage's `data` or a script's `src` on each engine.
 - **The Workflow pages list what `--legacy-replace-workflows` does not keep**: under that flag, an omitted `requiredSurvey`, `surveyTriggers`, `bots`, `cardLabels` or `allowedExtensions` is emptied, and each transition the YAML lists loses the `permissions` it omits, and goes back to `manual` when it omits `canChange`.
