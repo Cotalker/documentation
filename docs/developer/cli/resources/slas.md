@@ -98,7 +98,7 @@ The two engines differ in what they resolve in a stage's `data` and in which cha
 |---|---|---|
 | `$VALUE#<key>` | Resolved. In an SLA it reads only `taskGroupId`, `taskId` and `channelId`: the ids, not the Task, its TaskGroup or its Channel | Resolved, from the same three ids |
 | `$INPUT#…` | Not a command: the text stays as written | Always throws in an SLA, so the stage fails unless the expression is wrapped in `$IFNULL` |
-| `=` | Plain text | A parse error, which fails the stage: `a=b`, `?a=b` |
+| `=` | Plain text | Outside a `[fn=>k=v]` function, a parse error, which fails the stage: `a=b`, `?a=b`. Inside one, a single `=` separates the key from the value |
 | `#` | Separates a command's arguments; plain text anywhere else | Separates a command's arguments; anywhere else a parse error, as in `Issue #5` |
 | <code>&#124;</code> | In a value that is not a command, a <code>&#124;</code> outside parentheses or brackets reads the value as a path: <code>a&#124;b</code> resolves to `undefined` | The pipe operator: <code>a&#124;b</code> resolves to `undefined` |
 | `)` and `]` | One that closes nothing crashes the engine (`Hola :)`), and the run fails without any per-stage result; a closed pair stays as written (`see [x]`) | A parse error: `Hola :)`, `see [x]` |

@@ -42,7 +42,7 @@ Without `--yes`, it asks `Are you sure you want to delete profile "<name>"? (y/N
 - **A Ctrl-C or Ctrl-D at the question exits `1`** with `Error: Cancelled — the profile was not deleted.`, where it exited `0` with nothing printed, so a script read it as a deletion. Nothing is deleted, before or after this change.
 - **After Ctrl-Z and `fg`, it waits for your answer**, where it exited `0` without reading one, and the profile stayed.
 
-With no terminal and no `--yes`, it deletes nothing and exits `1`, naming `-y`. A name no profile carries exits `1` with `Profile '<name>' not found.`
+With no terminal and no `--yes`, it deletes nothing and exits `1`, naming `-y`. A name no profile carries exits `1` with `Profile '<name>' not found. Use 'cotctl profile list' to see available profiles.`
 
 <div className="alert alert--secondary">
 

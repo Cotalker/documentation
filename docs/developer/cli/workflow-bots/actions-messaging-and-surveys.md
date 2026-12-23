@@ -108,7 +108,7 @@ Gotchas:
 - **`htmlTemplate` is a Mustache template**, the only place a `{{…}}` you write is rendered. `3.0.0` and `3.0.1` render it the way [PBTemplate](#pbtemplate) does, against `img` and `content`, so `{{content.title}}` reads `data.content.title`; `cssTemplate` is inlined as written. Without an `htmlTemplate`, `3.0.0` and `3.0.1` render a default template stored on the server. The default version and `2.0.0` take no `htmlTemplate`: they render a template stored on the server.
 - **Pinning an existing stage changes its contracts.** Rename its `DEFAULT` to `SUCCESS`: `3.0.1` checks the keys of `next` before the bot runs, so a stage that keeps `DEFAULT` never sends — it takes `ERROR` on every run or, with no `ERROR` key, ends the run silently — and `cotctl validate` does not flag it. `3.0.1` also validates `data` where the default barely checks it, so a `targets` entry that is not an email address fails every run once pinned.
 - `singleRecipient: true` sends one email per recipient (slower, but safer for unsubscribe semantics).
-- `cotctl` adds no `dryRun` to a stage, and its own `--dry-run` never runs the bot. On `2.0.0`, `3.0.0` and `3.0.1`, a stage whose `data` holds `dryRun: true` skips the send and still takes `SUCCESS` — for testing only; the default version sends regardless. Every version accepts the key, `3.0.1` included: the engine adds `dryRun` to the `data` each bot takes.
+- `cotctl` adds no `dryRun` to a stage, and its own `--dry-run` never runs the bot. On `2.0.0`, `3.0.0` and `3.0.1`, a stage whose `data` holds `dryRun: true` skips the send and still takes `SUCCESS` — for testing only; the default version sends regardless. Every version accepts the key, `3.0.1` included: the engine adds `dryRun` to the keys each bot's `data` schema accepts, without writing it into `data`.
 
 ## PBSendCustomNotification
 
@@ -306,7 +306,7 @@ Only `actionType: "uri"` produces a real button today; other values log a warnin
 
 Renders an HTML document from a template + `content` and writes it into the workflow's runtime FS, returning the `filePath` — typically consumed next by `PBPdf`.
 
-Key parameters: `content` (object passed to the template); optionally `fileName` (default `template.html`) and the template: `template` on the default version and `2.0.0`, `htmlTemplate` and `cssTemplate` on `3.0.0`.
+Key parameters: `content` (object passed to the template); `fileName` (required on the default version and `2.0.0`; optional on `3.0.0`, default `template.html`); and optionally the template: `template` on the default version and `2.0.0`, `htmlTemplate` and `cssTemplate` on `3.0.0`.
 
 ```yaml
 - key: s_html
@@ -327,6 +327,6 @@ Key parameters: `content` (object passed to the template); optionally `fileName`
 
 `htmlTemplate` is the one place a `{{…}}` you write is rendered. `3.0.0` renders it with Mustache against two keys: `img`, a fixed image URL, and `content`, the stage's `data.content`. So `{{content.title}}` reads `data.content.title`, while anything else, such as `{{task._id}}`, renders empty: put the run's values into `content` with COTLang, as `task` does above. Without `htmlTemplate`, `3.0.0` renders a default template stored on the server. The default version and `2.0.0` take no `htmlTemplate`; their `template` names a template stored on the server.
 
-The two COTLang engines treat these templates differently. COTLang v3 leaves `htmlTemplate` and `cssTemplate` as written, while v2 reads them as COTLang before Mustache sees them, so on v2 a `|` in either, or a `)` that closes nothing, breaks the template — see [What each engine resolves](../resources/workflows/cotlang.md#what-each-engine-resolves).
+The two COTLang engines treat these templates differently. COTLang v3 leaves `htmlTemplate` and `cssTemplate` as written, while v2 reads them as COTLang before Mustache sees them, so on v2 a `|` outside parentheses or brackets in either breaks the template, and a `)` that closes nothing crashes the engine and fails the whole run — see [What each engine resolves](../resources/workflows/cotlang.md#what-each-engine-resolves).
 
 The output `filePath` is rooted at `/` and lives in the workflow's `iContext.files` virtual FS. Chain it into `PBPdf.localFile` — `$OUTPUT#s_html#filePath` — to produce a PDF (see [Data & integrations](./actions-data-and-integrations.md#pbpdf)).

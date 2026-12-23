@@ -338,7 +338,7 @@ In the simplified format a column that leaves out `max` is compared with the 100
 - changing a saved column's type — including `date` → `date_time` and `number` → `rating`, which do not change the type name;
 - reordering, renaming or removing a saved option of a `listquestion` column, or editing its label.
 
-Up to 0.18.0 a fourth was refused too: removing a column, or changing its `identifier`. Since 0.19.0 that removes the column, after a count and a question — see [Removing and restoring saved columns](#removing-and-restoring-saved-columns).
+Up to 0.18.0 a fourth was refused too: removing a column, or changing its `identifier`. Since 0.19.0, on a backend that keeps removed columns (`release-5.13.8` or later), that removes the column after a count and, without `-y` and outside `apply --dir`, a question. An older backend still refuses it with exit `2`. See [Removing and restoring saved columns](#removing-and-restoring-saved-columns).
 
 **Renaming is not among them.** The frozen field is the `identifier`, of the table as much as of a column — a `label` changes freely. The one exception is a saved *option*, whose label is frozen alongside its value, because the two are parallel by index and touching either re-labels answers already stored.
 

@@ -46,7 +46,7 @@ On an SLA, `cotctl` sends `pb.version: v3` when the YAML of a create leaves it o
 | `$INPUT#…` | Not a command: the text stays as written | A command — see below |
 | `$VAR`, `$IFNULL` | Not commands: the text stays as written. There are no `variables` | Commands |
 | A stage's `next` | Never parsed | Parsed like `data` |
-| Errors | A command that fails resolves to `undefined`, and the stage does not fail | A syntax error anywhere fails the stage |
+| Errors | A command that fails resolves to `undefined`, and the stage does not fail | A syntax error in `data` or `next` fails the stage as `UNHANDLED_ERROR` and stops the run: no branch catches it, `ERROR` included. One in `variables` escapes the engine, as a v2 `)` that closes nothing does: the whole run fails without any per-stage result |
 | The `src` of a `CCJS` or `ESMCode` stage | Resolved like the rest of `data` | Left out of COTLang, when it is a string |
 | The `htmlTemplate` and `cssTemplate` of a `PBEmail` or `PBTemplate` stage | Resolved like the rest of `data` | Left out of COTLang |
 
@@ -64,7 +64,7 @@ Any other `src` — on another stage type, or one that is not a string — is pa
 
 A path into the input is written with `|`, not with a dot: `$VALUE#task|_id` reads the `_id` of `task`, while `$VALUE#task._id` looks for a key named `task._id` and resolves to `undefined`, on both engines.
 
-**`$INPUT` is a COTLang v3 command.** It reads the run's context: its context mapping, or else the run's input. Its first argument names what it reads — `task` or `tasks`, `taskGroup` or `taskGroups`, `answer` or `answers`, `channel` or `channels`, `message` or `messages`, `slash`, `custom` or `parentTask`; any other fails with `Unknown $INPUT key`, and one the input does not hold with `Direct Mapping Failed`. With fewer than two arguments or more than three it fails with `Unknown $INPUT format`. In an SLA it always throws, so the stage fails unless the expression is wrapped in `$IFNULL`. On COTLang v2 it is not a command, and the text stays as written.
+**`$INPUT` is a COTLang v3 command.** It reads the run's context: its context mapping, or else the run's input. Its first argument names what it reads — `task` or `tasks`, `taskGroup` or `taskGroups`, `answer` or `answers`, `channel` or `channels`, `message` or `messages`, `slash`, `custom` or `parentTask`; any other fails with `Unknown $INPUT key`, and one the input does not hold with `Direct Mapping Failed`. With fewer than two arguments or more than three it fails with `Unknown $INPUT format`. In an SLA it always throws — with `NYI` for `task`, `taskGroup` or `channel`, singular or plural, whose ids an SLA's input holds but `$INPUT` does not fetch, and with `Direct Mapping Failed` for any other — so the stage fails unless the expression is wrapped in `$IFNULL`. On COTLang v2 it is not a command, and the text stays as written.
 
 ## Reserved characters
 
@@ -72,7 +72,7 @@ A plain text in `data` — a value that is not a command — is parsed too, and 
 
 | Character | COTLang v2 | COTLang v3 |
 |---|---|---|
-| `=` | Plain text. It means something only inside a `[fn=>k=v]` argument, where the first `=` ends the key and the rest is the value | Not allowed: `a=b`, `?a=b` and `$VALUE#a=b` are parse errors, and the stage fails |
+| `=` | Plain text. It means something only inside a `[fn=>k=v]` argument, where the first `=` ends the key and the rest is the value | Outside a `[fn=>k=v]` function, a parse error: `a=b`, `?a=b` and `$VALUE#a=b` fail the stage. Inside one, a single `=` separates the key from the value |
 | `#` | Separates a command's arguments: `$VALUE#a#b` logs a format error and resolves to `undefined`. Plain text anywhere else | Separates a command's arguments; anywhere else a parse error, as in `Issue #5` or `$VALUE#a#b` |
 | <code>&#124;</code> | A value that is not a command is split at a <code>&#124;</code> outside parentheses or brackets and read as a path: <code>a&#124;b</code> resolves to `undefined` | The pipe operator: <code>a&#124;b</code> resolves to `undefined`, and <code>abc&#124;0</code> to `a` |
 | `)` | One that closes nothing crashes the engine with a `TypeError`, as in `Hola :)`: the whole run fails without any per-stage result, those of the stages before it included. A closed pair stays as written | A parse error, as in `Hola :)`, and so is a closed pair inside a text, as in `Precio (USD)` |
@@ -131,7 +131,7 @@ On COTLang v3, a `CCJS` or `ESMCode` stage can also assemble the value: v3 leave
 
 ## Moving a bot from COTLang v2 to v3
 
-COTLang v3 parses every string of a stage's `data`, `next` and `variables` — except the `src` of a `CCJS` or `ESMCode` stage and the templates of `PBEmail` and `PBTemplate` — and any syntax error fails the stage. COTLang v2 never parses `next`, and a command that fails resolves to `undefined` without failing the stage. So a bot that works on v2 can break on v3 from plain text alone: a URL with `?a=b`, a `#` heading, a `(…)`. Check its texts against [Reserved characters](#reserved-characters) before you change its `version`.
+COTLang v3 parses every string of a stage's `data`, `next` and `variables` — except the `src` of a `CCJS` or `ESMCode` stage and the templates of `PBEmail` and `PBTemplate` — and a syntax error in `data` or `next` fails the stage as `UNHANDLED_ERROR`, which stops the run without taking `ERROR`; one in `variables` escapes the engine and fails the whole run without any per-stage result, as a v2 `)` that closes nothing does. COTLang v2 never parses `next`, and a command that fails resolves to `undefined` without failing the stage. So a bot that works on v2 can break on v3 from plain text alone: a URL with `?a=b`, a `#` heading, a `(…)`. Check its texts against [Reserved characters](#reserved-characters) before you change its `version`.
 
 ## Debugging tip
 

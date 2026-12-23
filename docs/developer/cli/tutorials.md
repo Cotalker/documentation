@@ -156,7 +156,7 @@ cotctl bots apply -f bot.yaml -c acme -y
 
 <div className="alert alert--info">
 
-Since 0.19.0, `cotctl validate` — `-f` and `--dir` — checks **Bot**, **Routine**, **Schedule**, **SLA** and **Webhook** files against their schemas too, as it checks the other seven kinds; earlier versions failed them as an unknown kind, and `<family> apply --dry-run` was the only check before a write. `validate` makes no request, so the dry run still checks what only the environment knows — the bot versions in its catalog, the Routines a `PBScript` stage names — before it writes anything.
+Since 0.19.0, `cotctl validate` — `-f` and `--dir` — checks **Bot**, **Routine**, **Schedule**, **SLA** and **Webhook** files against their schemas too, as it checks the other seven kinds; earlier versions failed them as an unknown kind, and `<family> apply --dry-run` was the only check before a write. `validate` makes no request without `--remote`, and with it checks only that the token can write these five kinds, so the dry run still checks what only the environment knows — the bot versions in its catalog, the Routines a `PBScript` stage names — before it writes anything.
 
 </div>
 

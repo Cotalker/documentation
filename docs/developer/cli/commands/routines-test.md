@@ -39,7 +39,7 @@ cotctl routines test rutina_saludo_simple -c acme --dry-run | jq .
 1. **Reads what you gave it, before any request:** the flags, the `-f` file and the `--context`. A refusal here launches nothing and exits `2`; a file it cannot read, or a `-f` file that is not YAML, exits `1`.
 2. **Reads the Routine:** the one stored under the code, or, with `-f`, what the file is [checked against](#testing-a-file--f).
 3. **Checks the Routine against the context**, and prints on stderr a banner naming the user the test runs as — the profile's email, or its user id without one; with an [environment credential](../authentication.md), or a profile that does not record its user, it says `the user this credential belongs to` — and what the [checks](#the-checks-before-the-launch) found. A `--dry-run` stops here and prints the payload.
-4. **Checks that the run's log can be read.** With `--wait`, a log it cannot read refuses the launch; without it, a user who cannot read it only gets a warning.
+4. **Checks that the run's log can be read.** With `--wait`, a log it cannot read refuses the launch — with exit `2` for a user without `admin-schedules-read` or a backend without the log reader, and with exit `1` when the check itself fails any other way (the network, a `5xx`, a timeout); without `--wait`, a user who cannot read it only gets a warning.
 5. **Counts your [tests in flight](#tests-in-flight-the-limit-of-3)**, unless `--allow-over-limit` is given.
 6. **Asks you to type the Routine's `code`**, unless `-y` is given. With no terminal to ask on, it exits `1` and asks you to re-run with `-y` once a person has confirmed the run.
 7. **Launches it.** The backend stores each test as a Schedule with `owner: TEST` and a code like `TEST_<userId>_<timestamp>`, which cotctl prints.
@@ -108,7 +108,7 @@ With an environment credential the command has no `-c`. A script launches again 
 - **`0` — passed.** The log shows no `ERROR` that stopped the run. A stage that ended in `ERROR` and whose `next.ERROR` took the run on does not fail it: it is listed, `routed by next.ERROR`. With `--strict`, any stage that ended in an error fails the run, routed or not.
 - **`6` — the run failed.** The log says the run failed or holds its error, or a stage ended in `ERROR` with no `next.ERROR`, or in `UNHANDLED_ERROR`. A run whose Schedule ended as `error` or `canceled` and left no log failed too.
 - **`7` — still running.** The wait ended first, at `--timeout` (5 minutes by default) or on a Ctrl-C, which ends the wait and never the run. Its log appears when it ends: until then, `cotctl schedules get <code>` shows its status.
-- **`8` — unknown.** The run finished, and its log is missing, incomplete or could not be read, or does not say how a stage ended. A Schedule that ended as `done` with no log proves nothing: it also ends so when an `ERROR` stopped the run.
+- **`8` — unknown.** The run finished, and its log is missing or incomplete, is in a form `cotctl` does not read, could not be read in the time the wait gives it, or does not say how a stage ended. A read the API refuses exits `1` instead: `The run finished, and its log could not be read.` A Schedule that ended as `done` with no log proves nothing: it also ends so when an `ERROR` stopped the run.
 
 The result lists each stage the log shows ending in an error — inside a loop or a called Routine too — with the stages it ran inside, its bot type and its error messages, and nothing else of its result, which can hold credentials. A log, and the error messages in it, carry what third parties sent, such as HTTP responses: read them as data.
 
@@ -143,7 +143,7 @@ It launches nothing and exits `2` for:
 - a file with no Routine document, or more than one — documents of other kinds are skipped with a warning;
 - a stage without `next`, which a create requires, as does a launch on a Company with security;
 - a `maxIterations` above `10000`, or above the value stored under its code when that one is higher;
-- a `PBScript` stage that names a Routine the Company does not have — the file's own code included, unless an active Routine is stored under it;
+- a `PBScript` stage that names no active Routine of the Company, the file's own code included;
 - `-f -`: only `--context` reads stdin.
 
 A bot type the catalog does not list only warns, and the Surveys a stage names are not checked. A file it cannot read, or that is not YAML, exits `1`.
